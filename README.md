@@ -203,20 +203,6 @@ A health overlay in the top-right corner shows each zone's health, bleed rate, b
 
 ## Testing
 
-### Try it out
-
-A two-minute tour of the main features, using the release build or your own:
-
-1. Run `marrow.exe`. The zombie starts walking toward you. Hold the right mouse button to aim with the crosshair.
-2. Press 1 for the 9mm and shoot the chest a couple of times. It keeps coming, and the health overlay in the top right shows the thorax dropping and starting to bleed.
-3. Press 4 for the .50 BMG and shoot a leg. The lower leg flies off as a separate chunk, the zombie falls, and after a moment it starts crawling toward you.
-4. Press R to put it back together. In the debug panel's Ballistics tab, drag Time scale down to 0.01 and fire again to watch the tracer fly and the blood spray in slow motion.
-5. In the Zombie tab, untick Skin and Muscle to see the skeleton and organs, then shoot it to see the holes go through bone.
-6. In the Lighting tab, drag Sky light and Intensity down until it's dark, then fire: every muzzle flash and tracer lights up the floor around it.
-7. Still in the Lighting tab, set Floor metallic to 1 and Floor roughness to about 0.1 to turn the floor into a mirror for the sky.
-
-### Automated checks
-
 ```sh
 marrow --ballistics-report
 ```
