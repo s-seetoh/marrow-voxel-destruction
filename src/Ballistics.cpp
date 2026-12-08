@@ -15,7 +15,7 @@ Projectile fireRound(int caliber, const glm::vec3& origin, const glm::vec3& dir)
     return {origin, origin, glm::normalize(dir) * c.velocity, origin, c.energy, caliber};
 }
 
-void stepProjectiles(std::vector<Projectile>& rounds, float dt, Zombie* zombie, const Physics& physics, ShotLog& log) {
+void stepProjectiles(std::vector<Projectile>& rounds, float dt, Zombie* zombie, Physics& physics, ShotLog& log) {
     std::erase_if(rounds, [](const Projectile& r) { return !r.alive; });
     for (Projectile& r : rounds) {
         r.prev = r.pos;
@@ -36,7 +36,7 @@ void stepProjectiles(std::vector<Projectile>& rounds, float dt, Zombie* zombie, 
             const float energyIn = r.energy;
             const Zombie::Impact hit = zombie->impact(physics, r.pos, end, r.energy);
             if (hit.hit) {
-                log = {r.caliber, energyIn, r.energy, hit.voxelsDestroyed};
+                log = {r.caliber, energyIn, r.energy, hit.voxelsDestroyed, hit.fragments};
                 if (r.energy <= 0.0f) {
                     r.pos = glm::mix(r.pos, end, hit.t);
                     r.alive = false;

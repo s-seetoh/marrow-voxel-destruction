@@ -169,8 +169,13 @@ int run(int argc, char** argv) {
                         stepProjectiles(shot, kStep, zombie.get(), physics, log);
                         std::erase_if(shot, [](const Projectile& r) { return !r.alive; });
                     }
-                    std::printf("%-6s %-10s %6.0f J in  %6.0f J out  %4d voxels  %s\n", part == Zombie::Head ? "head" : part == Zombie::Torso ? "torso" : "leg",
-                                kCalibers[cal].name, log.energyIn, log.energyOut, log.voxelsDestroyed, log.energyOut > 0 ? "exits" : "stops inside");
+                    const Zombie::Zone zone = part == Zombie::Head ? Zombie::ZoneHead : part == Zombie::Torso ? Zombie::ZoneThorax : Zombie::ZoneLegL;
+                    const Zombie::Health& h = zombie->health(zone);
+                    std::printf("%-6s %-10s %6.0f J in  %5.0f J out  %4d voxels  %d frags  %-12s  %3.0f/%3.0f HP  bleed %.1f/s%s%s\n",
+                                part == Zombie::Head ? "head" : part == Zombie::Torso ? "torso" : "leg", kCalibers[cal].name, log.energyIn,
+                                log.energyOut, log.voxelsDestroyed, log.fragments, log.energyOut > 0 ? "exits" : "stops inside", h.hp, h.maxHp,
+                                h.bleedInternal + h.bleedExternal, zombie->dead() ? "  DEAD" : "",
+                                part == Zombie::LegL && !zombie->attached(part) ? "  LEG OFF" : "");
                 }
             return 0;
         }
@@ -233,7 +238,7 @@ int run(int argc, char** argv) {
 
             // Scripted shots so the screenshot shows what each caliber does.
             if (zombie && screenshotPath && frame == 10)
-                for (auto [part, cal] : {std::pair{Zombie::Head, 3}, {Zombie::Torso, 1}, {Zombie::ArmR, 0}})
+                for (auto [part, cal] : {std::pair{Zombie::ArmR, 3}, {Zombie::LegL, 2}, {Zombie::Torso, 0}})
                     fireAt(cal, zombie->partCenter(part, physics));
 
             // Fixed real-time steps; the time scale shrinks how much simulated time each one covers.
@@ -241,7 +246,10 @@ int run(int argc, char** argv) {
             while (accumulator >= kStep) {
                 const float step = kStep * timeScale;
                 simTime += step;
-                if (zombie) zombie->drive(physics, simTime, step);
+                if (zombie) {
+                    zombie->drive(physics, simTime, step);
+                    zombie->bleed(physics, step);
+                }
                 physics.step(step);
                 stepProjectiles(rounds, step, zombie.get(), physics, shotLog);
                 accumulator -= kStep;
@@ -295,8 +303,8 @@ int run(int argc, char** argv) {
                         ImGui::TextDisabled("No hits yet");
                     } else {
                         ImGui::Text("%s: %.0f J in, %.0f J out", kCalibers[shotLog.caliber].name, shotLog.energyIn, shotLog.energyOut);
-                        ImGui::Text("%s, %d voxels destroyed", shotLog.energyOut > 0.0f ? "Went through" : "Stopped inside",
-                                    shotLog.voxelsDestroyed);
+                        ImGui::Text("%s, %d voxels destroyed, %d fragments", shotLog.energyOut > 0.0f ? "Went through" : "Stopped inside",
+                                    shotLog.voxelsDestroyed, shotLog.fragments);
                     }
                     ImGui::EndTabItem();
                 }
@@ -310,6 +318,31 @@ int run(int argc, char** argv) {
                 ImGui::EndTabBar();
             }
             ImGui::End();
+
+            // Health overlay, pinned to the top-right corner.
+            if (zombie) {
+                const ImGuiViewport* vp = ImGui::GetMainViewport();
+                ImGui::SetNextWindowPos({vp->Pos.x + vp->Size.x - 10.0f * uiScale, vp->Pos.y + 10.0f * uiScale}, ImGuiCond_Always, {1.0f, 0.0f});
+                ImGui::SetNextWindowBgAlpha(0.6f);
+                ImGui::Begin("Health", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove |
+                                                    ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav);
+                ImGui::TextUnformatted(zombie->dead() ? "Health: dead" : "Health");
+                ImGui::Separator();
+                for (int z = 0; z < Zombie::ZoneCount; ++z) {
+                    const Zombie::Health& h = zombie->health(Zombie::Zone(z));
+                    const bool lost = z >= Zombie::ZoneArmL && !zombie->attached(Zombie::Part(z - 1));
+                    char label[32];
+                    std::snprintf(label, sizeof label, lost ? "lost" : "%.0f / %.0f", h.hp, h.maxHp);
+                    ImGui::ProgressBar(lost ? 0.0f : h.hp / h.maxHp, {120.0f * uiScale, 0.0f}, label);
+                    ImGui::SameLine();
+                    ImGui::TextUnformatted(Zombie::zoneName(Zombie::Zone(z)));
+                    if (const float rate = h.bleedInternal + h.bleedExternal; rate > 0.0f && !lost) {
+                        ImGui::SameLine();
+                        ImGui::TextColored({1.0f, 0.35f, 0.3f, 1.0f}, "bleeding %.1f/s (%.1f internal)", rate, h.bleedInternal);
+                    }
+                }
+                ImGui::End();
+            }
 
             // Crosshair at the screen centre, where rounds go.
             {

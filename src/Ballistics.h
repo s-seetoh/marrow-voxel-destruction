@@ -33,11 +33,11 @@ struct Projectile {
 struct ShotLog {
     int caliber = -1;
     float energyIn = 0.0f, energyOut = 0.0f;
-    int voxelsDestroyed = 0;
+    int voxelsDestroyed = 0, fragments = 0;
 };
 
 Projectile fireRound(int caliber, const glm::vec3& origin, const glm::vec3& dir);
 
 // Moves every round by dt under gravity, carving through the zombie (may be null) and stopping at the floor.
 // Rounds that stop are marked dead but kept for one call so their last tracer segment can still be drawn.
-void stepProjectiles(std::vector<Projectile>& rounds, float dt, Zombie* zombie, const Physics& physics, ShotLog& log);
+void stepProjectiles(std::vector<Projectile>& rounds, float dt, Zombie* zombie, Physics& physics, ShotLog& log);
