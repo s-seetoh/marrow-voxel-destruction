@@ -106,7 +106,23 @@ int run(int argc, char** argv) {
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
 
 
-    GLFWwindow* window = glfwCreateWindow(1280, 720, "Marrow", nullptr, nullptr);
+    // Demo clips record in the largest 16:9 area the monitor shows, in a borderless window at its top-left corner.
+    // Keeping 16:9 keeps every camera angle identical to the default 1280x720 window (the vertical FOV is fixed).
+    int winW = 1280, winH = 720;
+    if (!demoName.empty()) {
+        if (const GLFWvidmode* mode = glfwGetVideoMode(glfwGetPrimaryMonitor())) {
+            winW = mode->width;
+            winH = winW * 9 / 16;
+            if (winH > mode->height) {
+                winH = mode->height;
+                winW = winH * 16 / 9;
+            }
+        }
+        glfwWindowHint(GLFW_DECORATED, GLFW_FALSE);
+        glfwWindowHint(GLFW_RESIZABLE, GLFW_FALSE);
+    }
+    GLFWwindow* window = glfwCreateWindow(winW, winH, "Marrow", nullptr, nullptr);
+    if (window && !demoName.empty()) glfwSetWindowPos(window, 0, 0);
     if (!window) { glfwTerminate(); return 1; }
     glfwMakeContextCurrent(window);
     glfwSwapInterval(1);
