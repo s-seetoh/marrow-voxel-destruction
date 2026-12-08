@@ -231,6 +231,7 @@ constexpr float kMaxHp[Zombie::ZoneCount] = {45, 100, 80, 55, 55, 70, 70}; // he
 constexpr float kOrganBleed = 0.15f, kFragmentBleed = 0.1f, kWoundBleed = 0.4f, kStumpBleed = 1.0f;
 constexpr float kMaxBleed = 5.0f;
 constexpr float kFragmentThreshold = 60.0f; // J a round must dump into bone to shatter it
+constexpr float kSpillFraction = 0.5f;      // share of what a blacked-out part can't absorb that spreads over the body
 
 Zombie::Zone zoneOf(int part, glm::ivec3 v) {
     switch (part) {
@@ -393,13 +394,17 @@ bool Zombie::exportDefaultSkin(const std::string& path) {
 glm::mat4 Zombie::poseWorld(Part part, float time) const {
     const PartDef& def = kParts[part];
     const glm::mat4 root = glm::rotate(glm::translate(glm::mat4(1), {0, -0.5f, 0}), -0.35f, {0, 1, 0});
-    return root * glm::translate(glm::mat4(1), def.pivot * kPx) * glm::mat4_cast(poseRotation(part, time)) *
+    // A blacked-out arm hangs limp instead of reaching forward.
+    const bool limp = (part == ArmL || part == ArmR) && health_[part + 1].hp <= 0.0f;
+    const glm::quat rot = limp ? glm::angleAxis(0.05f * std::sin(1.7f * time), glm::vec3(1, 0, 0)) : poseRotation(part, time);
+    return root * glm::translate(glm::mat4(1), def.pivot * kPx) * glm::mat4_cast(rot) *
            glm::translate(glm::mat4(1), (def.center - def.pivot) * kPx);
 }
 
 void Zombie::reset(Physics& physics, float time) {
     if (hasBodies_)
         for (JPH::BodyID id : bodies_) physics.remove(id);
+    for (int z = 0; z < ZoneCount; ++z) health_[z] = {kMaxHp[z], kMaxHp[z]}; // first: the pose depends on it
     for (int p = 0; p < PartCount; ++p) {
         const glm::mat4 m = poseWorld(Part(p), time);
         // 1 cm smaller than the mesh so parts never start out touching; touching boxes wedge a detached leg
@@ -408,7 +413,6 @@ void Zombie::reset(Physics& physics, float time) {
                                     JPH::EMotionType::Kinematic);
         attached_[p] = true;
     }
-    for (int z = 0; z < ZoneCount; ++z) health_[z] = {kMaxHp[z], kMaxHp[z]};
     hasBodies_ = true;
     dead_ = false;
     fillVoxels();
@@ -427,7 +431,8 @@ bool Zombie::hitVoxel(int p, glm::ivec3 v, float& energy, HitTally& tally, bool 
     const glm::ivec3 dims = voxelDims(p);
     std::vector<uint8_t>& vox = voxels_[p];
     std::vector<float>& dmg = damage_[p];
-    auto breakVoxel = [&](size_t i) {
+    auto breakVoxel = [&](size_t i, glm::ivec3 cell) {
+        if (!fragment) tally.broken.push_back({glm::vec3(tally.toWorld * glm::vec4(glm::vec3(cell) + 0.5f, 1.0f)), Layer(vox[i])});
         vox[i] = Empty;
         ++tally.destroyed;
     };
@@ -440,9 +445,9 @@ bool Zombie::hitVoxel(int p, glm::ivec3 v, float& energy, HitTally& tally, bool 
     const float deposit = passes ? loss : energy;
     energy -= deposit;
     if (passes) {
-        breakVoxel(i);
+        breakVoxel(i, v);
     } else if ((dmg[i] += deposit) >= st.durability) {
-        breakVoxel(i); // the round stopped here, but what it left behind still broke the voxel
+        breakVoxel(i, v); // the round stopped here, but what it left behind still broke the voxel
     }
 
     const Zone zone = zoneOf(p, v);
@@ -463,7 +468,7 @@ bool Zombie::hitVoxel(int p, glm::ivec3 v, float& energy, HitTally& tally, bool 
                 const float dist = glm::length(glm::vec3(n - v));
                 const size_t ni = voxelIndex(n, dims);
                 if (dist > radius || vox[ni] == Empty) continue;
-                if ((dmg[ni] += deposit * (1.0f - dist / (radius + 1.0f))) >= kLayerStats[vox[ni]].durability) breakVoxel(ni);
+                if ((dmg[ni] += deposit * (1.0f - dist / (radius + 1.0f))) >= kLayerStats[vox[ni]].durability) breakVoxel(ni, n);
             }
     return passes;
 }
@@ -514,17 +519,31 @@ void Zombie::detach(Physics& physics, int p, const glm::vec3& push) {
     physics.makeDynamic(bodies_[p], push + glm::vec3(0, 1.5f, 0), {spin(rng_), spin(rng_), spin(rng_)});
     if (p != Head && p != Torso) {
         Health& limb = health_[p + 1];
+        limb.hp = 0.0f;
         limb.bleedInternal = limb.bleedExternal = 0.0f; // it bleeds from the stump now
         health_[ZoneThorax].bleedExternal = std::min(kMaxBleed, health_[ZoneThorax].bleedExternal + kStumpBleed);
     }
 }
 
-void Zombie::takeDamage(Physics& physics, Zone zone, float hp) {
+void Zombie::takeDamage(Physics& physics, Zone zone, float hp, bool bleeding) {
+    if (dead_ || hp <= 0.0f) return;
     Health& h = health_[zone];
     const float taken = std::min(h.hp, hp);
     h.hp -= taken;
-    if (hp > taken && zone != ZoneThorax) takeDamage(physics, ZoneThorax, hp - taken);
-    if (!dead_ && (health_[ZoneHead].hp <= 0.0f || health_[ZoneThorax].hp <= 0.0f)) die(physics);
+    if (zone == ZoneHead || zone == ZoneThorax) {
+        if (!bleeding && h.hp <= 0.0f) die(physics);
+        return;
+    }
+    const float rest = (hp - taken) * kSpillFraction;
+    if (rest <= 0.0f) return;
+    std::vector<Zone> targets;
+    for (int z = 0; z < ZoneCount; ++z)
+        if (z != zone && health_[z].hp > 0.0f && !lost(z)) targets.push_back(Zone(z));
+    if (targets.empty()) {
+        if (!bleeding) die(physics); // nothing left to take the hit
+        return;
+    }
+    for (Zone t : targets) takeDamage(physics, t, rest / float(targets.size()), bleeding);
 }
 
 void Zombie::die(Physics& physics) {
@@ -536,7 +555,7 @@ void Zombie::bleed(Physics& physics, float dt) {
     if (dead_ || !hasBodies_) return;
     for (int z = 0; z < ZoneCount; ++z) {
         const Health& h = health_[z];
-        if (const float rate = h.bleedInternal + h.bleedExternal; rate > 0.0f) takeDamage(physics, Zone(z), rate * dt);
+        if (const float rate = h.bleedInternal + h.bleedExternal; rate > 0.0f) takeDamage(physics, Zone(z), rate * dt, true);
     }
 }
 
@@ -573,6 +592,8 @@ Zombie::Impact Zombie::impact(Physics& physics, const glm::vec3& a, const glm::v
         const glm::ivec3 dims = voxelDims(c.part);
         const glm::vec3 d = c.b - c.a;
         tally.dir = glm::normalize(d);
+        tally.toWorld = physics.transform(bodies_[c.part]) * glm::scale(glm::mat4(1.0f), glm::vec3(kVox)) *
+                        glm::translate(glm::mat4(1.0f), -glm::vec3(dims) * 0.5f);
         const glm::vec3 start = c.a + d * c.t0;
         glm::ivec3 v = glm::clamp(glm::ivec3(glm::floor(start)), glm::ivec3(0), dims - 1);
         glm::ivec3 step;
@@ -604,21 +625,20 @@ Zombie::Impact Zombie::impact(Physics& physics, const glm::vec3& a, const glm::v
         if (dirty[p]) rebuildMesh(p);
     out.voxelsDestroyed = tally.destroyed;
     out.fragments = tally.fragments;
+    out.broken = std::move(tally.broken);
     if (!out.hit || dead_) return out;
 
-    // Apply what the round did: bleeding first, then damage, then limbs whose bone is gone or health is spent.
+    // Apply what the round did: bleeding first, then damage, then limbs whose bone has been shot through.
     for (int z = 0; z < ZoneCount; ++z) {
         Health& h = health_[z];
         h.bleedInternal = std::min(kMaxBleed, h.bleedInternal + tally.bleed[z]);
         if (tally.skinBroken[z]) h.bleedExternal = std::min(kMaxBleed, h.bleedExternal + kWoundBleed);
     }
-    // A limb soaks at most what it has left (then comes off); only the head, thorax and stomach spill over.
     for (int z = 0; z < ZoneCount; ++z)
-        if (tally.damage[z] > 0.0f)
-            takeDamage(physics, Zone(z), z >= ZoneArmL ? std::min(tally.damage[z], health_[z].hp) : tally.damage[z]);
+        if (tally.damage[z] > 0.0f) takeDamage(physics, Zone(z), tally.damage[z], false);
     const glm::vec3 push = glm::normalize(b - a) * 3.0f;
     for (int p = ArmL; p < PartCount && !dead_; ++p)
-        if (attached_[p] && dirty[p] && (health_[p + 1].hp <= 0.0f || boneSevered(p))) detach(physics, p, push);
+        if (attached_[p] && dirty[p] && boneSevered(p)) detach(physics, p, push);
     return out;
 }
 void Zombie::draw(const Shader& shader, const Physics& physics) const {

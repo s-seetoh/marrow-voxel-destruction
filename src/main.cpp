@@ -16,6 +16,7 @@
 #include "Ballistics.h"
 #include "Camera.h"
 #include "Model.h"
+#include "Particles.h"
 #include "Physics.h"
 #include "Shader.h"
 #include "ShadowMap.h"
@@ -139,6 +140,7 @@ int run(int argc, char** argv) {
         Shader lit(SHADER_DIR "lit.vert", SHADER_DIR "lit.frag");
         Shader depth(SHADER_DIR "depth.vert", SHADER_DIR "depth.frag");
         ShadowMap shadowMap(2048);
+        Particles fx(vbo);
         constexpr float kShadowRadius = 7.5f; // covers the 10x10 floor at any sun angle
         std::unique_ptr<Model> model;
         glm::mat4 fit(1.0f);
@@ -166,7 +168,7 @@ int run(int argc, char** argv) {
                     std::vector<Projectile> shot{fireRound(cal, target + glm::vec3(0, 0, 3), {0, 0, -1})};
                     ShotLog log;
                     while (!shot.empty()) {
-                        stepProjectiles(shot, kStep, zombie.get(), physics, log);
+                        stepProjectiles(shot, kStep, zombie.get(), physics, log, nullptr);
                         std::erase_if(shot, [](const Projectile& r) { return !r.alive; });
                     }
                     const Zombie::Zone zone = part == Zombie::Head ? Zombie::ZoneHead : part == Zombie::Torso ? Zombie::ZoneThorax : Zombie::ZoneLegL;
@@ -177,6 +179,20 @@ int run(int argc, char** argv) {
                                 h.bleedInternal + h.bleedExternal, zombie->dead() ? "  DEAD" : "",
                                 part == Zombie::LegL && !zombie->attached(part) ? "  LEG OFF" : "");
                 }
+            // Spillover: a second round into a blacked-out leg spreads its damage over every part with health left.
+            zombie->reset(physics, 0.0f);
+            for (int shot = 0; shot < 2; ++shot) {
+                std::vector<Projectile> rounds{fireRound(2, zombie->partCenter(Zombie::LegL, physics) + glm::vec3(0, 0.1f * shot, 3), {0, 0, -1})};
+                ShotLog log;
+                while (!rounds.empty()) {
+                    stepProjectiles(rounds, kStep, zombie.get(), physics, log, nullptr);
+                    std::erase_if(rounds, [](const Projectile& r) { return !r.alive; });
+                }
+                std::printf("7.62 #%d into left leg:", shot + 1);
+                for (int z = 0; z < Zombie::ZoneCount; ++z)
+                    std::printf("  %s %.0f", Zombie::zoneName(Zombie::Zone(z)), zombie->health(Zombie::Zone(z)).hp);
+                std::printf("%s\n", zombie->dead() ? "  DEAD" : "");
+            }
             return 0;
         }
         float simTime = 0.0f, accumulator = 0.0f;
@@ -227,18 +243,24 @@ int run(int argc, char** argv) {
             constexpr float kZeroDistance = 7.0f;
             const glm::vec3 camUp = glm::cross(cam.right(), cam.front());
             const glm::vec3 muzzle = cam.position + cam.right() * 0.12f - camUp * 0.1f + cam.front() * 0.3f;
-            auto fireAt = [&](int cal, const glm::vec3& point) { rounds.push_back(fireRound(cal, muzzle, point - muzzle)); };
+            auto fireAt = [&](int cal, const glm::vec3& point) {
+                rounds.push_back(fireRound(cal, muzzle, point - muzzle));
+                fx.muzzle(muzzle, glm::normalize(point - muzzle));
+            };
             if (firing && !wasFiring) fireAt(caliber, cam.position + cam.front() * kZeroDistance);
             wasFiring = firing;
             for (int i = 0; i < kCaliberCount && !uiKeys; ++i)
                 if (glfwGetKey(window, GLFW_KEY_1 + i) == GLFW_PRESS) caliber = i;
             const bool resetting = !uiKeys && glfwGetKey(window, GLFW_KEY_R) == GLFW_PRESS;
-            if (zombie && resetting && !wasResetting) zombie->reset(physics, simTime);
+            if (zombie && resetting && !wasResetting) {
+                zombie->reset(physics, simTime);
+                fx.clear();
+            }
             wasResetting = resetting;
 
             // Scripted shots so the screenshot shows what each caliber does.
             if (zombie && screenshotPath && frame == 10)
-                for (auto [part, cal] : {std::pair{Zombie::ArmR, 3}, {Zombie::LegL, 2}, {Zombie::Torso, 0}})
+                for (auto [part, cal] : {std::pair{Zombie::LegL, 3}, {Zombie::ArmL, 2}, {Zombie::ArmR, 0}})
                     fireAt(cal, zombie->partCenter(part, physics));
 
             // Fixed real-time steps; the time scale shrinks how much simulated time each one covers.
@@ -251,7 +273,8 @@ int run(int argc, char** argv) {
                     zombie->bleed(physics, step);
                 }
                 physics.step(step);
-                stepProjectiles(rounds, step, zombie.get(), physics, shotLog);
+                stepProjectiles(rounds, step, zombie.get(), physics, shotLog, &fx);
+                fx.update(step);
                 accumulator -= kStep;
             }
             const double now = screenshotPath && model ? 0.8 : simTime;
@@ -298,6 +321,7 @@ int run(int argc, char** argv) {
                         ImGui::TextDisabled("%6.0f J  %4.0f m/s", kCalibers[i].energy, kCalibers[i].velocity);
                     }
                     ImGui::SliderFloat("Time scale", &timeScale, 0.01f, 1.0f, "%.2f", ImGuiSliderFlags_Logarithmic);
+                    ImGui::TextDisabled("%d particles", fx.count());
                     ImGui::SeparatorText("Last hit");
                     if (shotLog.caliber < 0) {
                         ImGui::TextDisabled("No hits yet");
@@ -312,7 +336,10 @@ int run(int argc, char** argv) {
                     ImGui::SeparatorText("Show layers");
                     for (auto [layer, label] : {std::pair{Zombie::Skin, "Skin"}, {Zombie::Muscle, "Muscle"}, {Zombie::Bone, "Bone"}, {Zombie::Organ, "Organs"}})
                         if (bool on = zombie->layerVisible(layer); ImGui::Checkbox(label, &on)) zombie->setLayerVisible(layer, on);
-                    if (ImGui::Button("Reassemble (R)")) zombie->reset(physics, simTime);
+                    if (ImGui::Button("Reassemble (R)")) {
+                        zombie->reset(physics, simTime);
+                        fx.clear();
+                    }
                     ImGui::EndTabItem();
                 }
                 ImGui::EndTabBar();
@@ -331,8 +358,11 @@ int run(int argc, char** argv) {
                 for (int z = 0; z < Zombie::ZoneCount; ++z) {
                     const Zombie::Health& h = zombie->health(Zombie::Zone(z));
                     const bool lost = z >= Zombie::ZoneArmL && !zombie->attached(Zombie::Part(z - 1));
+                    const bool vital = z == Zombie::ZoneHead || z == Zombie::ZoneThorax;
                     char label[32];
-                    std::snprintf(label, sizeof label, lost ? "lost" : "%.0f / %.0f", h.hp, h.maxHp);
+                    if (lost) std::snprintf(label, sizeof label, "lost");
+                    else if (h.hp > 0.0f) std::snprintf(label, sizeof label, "%.0f / %.0f", h.hp, h.maxHp);
+                    else std::snprintf(label, sizeof label, vital ? "critical" : "blacked out"); // vital at 0 from bleeding
                     ImGui::ProgressBar(lost ? 0.0f : h.hp / h.maxHp, {120.0f * uiScale, 0.0f}, label);
                     ImGui::SameLine();
                     ImGui::TextUnformatted(Zombie::zoneName(Zombie::Zone(z)));
@@ -426,6 +456,8 @@ int run(int argc, char** argv) {
             glCullFace(GL_BACK);
             lit.set("uSky", 0);
             drawScene(lit);
+
+            fx.draw(lit);
 
             // Tracers: a glowing streak behind each round, 1-3 m depending on how far it moved this step.
             glActiveTexture(GL_TEXTURE0);

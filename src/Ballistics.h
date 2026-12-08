@@ -3,8 +3,11 @@
 #include <iterator>
 #include <vector>
 
+class Particles;
 class Physics;
 class Zombie;
+
+inline constexpr float kFloorTop = -0.5f, kFloorHalf = 5.0f; // the floor slab's top face and half width
 
 // Approximate real-world figures for common loads; damage is scaled from the kinetic energy.
 struct Caliber {
@@ -39,5 +42,7 @@ struct ShotLog {
 Projectile fireRound(int caliber, const glm::vec3& origin, const glm::vec3& dir);
 
 // Moves every round by dt under gravity, carving through the zombie (may be null) and stopping at the floor.
+// fx (may be null) gets blood, bone chips and floor hits.
 // Rounds that stop are marked dead but kept for one call so their last tracer segment can still be drawn.
-void stepProjectiles(std::vector<Projectile>& rounds, float dt, Zombie* zombie, Physics& physics, ShotLog& log);
+void stepProjectiles(std::vector<Projectile>& rounds, float dt, Zombie* zombie, Physics& physics, ShotLog& log,
+                     Particles* fx);

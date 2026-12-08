@@ -3,6 +3,7 @@ in vec3 vWorldPos;
 in vec3 vNormal;
 in vec2 vUV;
 in vec4 vLightSpacePos;
+in vec3 vGlow;                     // particles: light they give off
 in vec4 vLayerLook;                 // a > 0: an exposed inner voxel layer (muscle, bone, organ) with its own look
 
 uniform vec4 uBaseColor;
@@ -121,6 +122,6 @@ void main() {
     vec3 ambient = uSkyLight * (envDiffuse + envSpec);
     vec3 emissive = layer ? vec3(0.0) : uEmissive * (1.0 - texel.a) * texel.rgb * 3.0;
 
-    vec3 color = tonemapACES(ambient + shadow * direct + emissive + uGlow);
+    vec3 color = tonemapACES(ambient + shadow * direct + emissive + uGlow + vGlow);
     fragColor = vec4(pow(color, vec3(1.0 / 2.2)), 1.0); // gamma correct
 }

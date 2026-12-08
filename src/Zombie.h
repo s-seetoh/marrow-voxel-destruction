@@ -35,11 +35,16 @@ public:
     void drive(Physics& physics, float time, float dt);  // animate attached parts (call before each physics step)
     void bleed(Physics& physics, float dt);              // drain health from open wounds and internal bleeding
 
+    struct BrokenVoxel {
+        glm::vec3 pos; // world-space centre
+        Layer layer;
+    };
     struct Impact {
         bool hit = false;        // the segment touched at least one solid voxel
         float t = 1.0f;          // where along the segment the round stopped (1 = it kept going)
         int voxelsDestroyed = 0;
         int fragments = 0;       // bone and bullet fragments thrown off by bone hits
+        std::vector<BrokenVoxel> broken; // voxels the round itself broke (not hidden fragment damage), for effects
     };
     // Pushes a round along the world-space segment a->b through every part it crosses, spending energy in each
     // voxel, destroying the ones it breaks and damaging the zones it passes through. energy is updated; 0 means
@@ -50,6 +55,7 @@ public:
     glm::vec3 partCenter(Part part, const Physics& physics) const;
     const Health& health(Zone zone) const { return health_[zone]; }
     bool attached(Part part) const { return attached_[part]; }
+    bool blackedOut(Zone zone) const { return health_[zone].hp <= 0.0f; }
     bool dead() const { return dead_; }
     static const char* zoneName(Zone zone);
 
@@ -65,6 +71,8 @@ private:
     struct HitTally {
         int destroyed = 0, fragments = 0;
         glm::vec3 dir{0.0f};                       // round direction in the current part's voxel space
+        glm::mat4 toWorld{1.0f};                   // current part's voxel-grid corner space to world
+        std::vector<BrokenVoxel> broken;
         std::array<float, ZoneCount> damage{};     // HP
         std::array<float, ZoneCount> bleed{};      // internal bleeding added, HP/s
         std::array<bool, ZoneCount> skinBroken{};  // an open wound, bleeds externally
@@ -78,7 +86,11 @@ private:
     void throwFragments(int part, glm::ivec3 from, float deposit, HitTally& tally);
     bool boneSevered(int part) const;  // some stretch of the limb has no bone left
     void detach(Physics& physics, int part, const glm::vec3& push);
-    void takeDamage(Physics& physics, Zone zone, float hp); // past 0, the rest spills into the thorax
+    // Head and thorax: a hit that takes them to 0, or any hit once they are at 0, kills; bleeding alone can take
+    // them to 0 without killing. Any other part at 0 is blacked out: what it can't absorb spreads evenly over
+    // every part that still has health (half of it; see kSpillFraction).
+    void takeDamage(Physics& physics, Zone zone, float hp, bool bleeding);
+    bool lost(int zone) const { return zone >= ZoneArmL && !attached_[zone - 1]; } // limb shot off
     void die(Physics& physics);
 
     GLuint tex_ = 0;
