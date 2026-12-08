@@ -110,6 +110,11 @@ void Physics::makeDynamic(JPH::BodyID id, const glm::vec3& linearVelocity, const
     bodies().SetLinearAndAngularVelocity(id, toJ(linearVelocity), toJ(angularVelocity));
 }
 
+void Physics::makeKinematic(JPH::BodyID id) {
+    bodies().SetMotionType(id, JPH::EMotionType::Kinematic, JPH::EActivation::Activate);
+    bodies().SetLinearAndAngularVelocity(id, JPH::Vec3::sZero(), JPH::Vec3::sZero());
+}
+
 void Physics::addVelocity(JPH::BodyID id, const glm::vec3& delta) {
     bodies().SetLinearVelocity(id, bodies().GetLinearVelocity(id) + toJ(delta));
     bodies().ActivateBody(id);

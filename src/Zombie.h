@@ -35,7 +35,9 @@ public:
     Zombie& operator=(const Zombie&) = delete;
 
     void reset(Physics& physics, float time);            // reattach every part, restore every voxel, full health
-    void drive(Physics& physics, float time, float dt);  // animate attached parts (call before each physics step)
+    // Moves and animates attached parts (call before each physics step). With walk set it heads for target:
+    // walking, limping on a blacked-out leg, or crawling on its arms after it has fallen.
+    void drive(Physics& physics, float time, float dt, const glm::vec3& target, bool walk);
     void bleed(Physics& physics, float dt);              // drain health from open wounds and internal bleeding
 
     struct BrokenVoxel {
@@ -61,7 +63,8 @@ public:
     bool blackedOut(Zone zone) const { return health_[zone].hp <= 0.0f; }
     bool dead() const { return dead_; }
     bool bledOut() const { return bledOut_; } // died from bleeding rather than a hit
-    bool fallen() const { return ragdoll_; }
+    bool fallen() const { return ragdoll_ || crawling_; }
+    bool crawling() const { return crawling_; }
     static const char* zoneName(Zone zone);
 
     // Debug view: hidden layers are left out of the mesh, so stripping skin and muscle shows the skeleton.
@@ -79,11 +82,16 @@ private:
         glm::mat4 toWorld{1.0f};                   // current part's voxel-grid corner space to world
         std::vector<BrokenVoxel> broken;
         std::array<float, ZoneCount> damage{};     // HP
+        std::array<float, PartCount> energy{};     // J dumped into each part
         std::array<float, ZoneCount> bleed{};      // internal bleeding added, HP/s
         std::array<bool, ZoneCount> skinBroken{};  // an open wound, bleeds externally
     };
 
+    glm::mat4 rootTransform() const;                     // standing on its feet, or lying prone when crawling
+    glm::quat partRotation(int part, float time) const;  // about the part's joint: idle, walk, limp or crawl
     glm::mat4 poseWorld(Part part, float time) const;
+    void stopRagdoll(Physics& physics);                  // fallen and settled: back to animated, crawling
+    bool legsGone() const;                               // a leg lost, or both blacked out: it can't stand
     void rebuildMesh(int part); // re-mesh one part after its voxels change
     void fillVoxels();          // every part back to its intact layers
     // Spends energy in voxel v; returns false if the round stops there. Fragments don't throw more fragments.
@@ -111,5 +119,13 @@ private:
     std::array<JPH::Constraint*, PartCount> joints_{}; // ragdoll joint to the torso, per part (owned by Physics)
     JPH::Ref<JPH::GroupFilterTable> collisionGroups_; // jointed neighbours don't collide with each other
     bool hasBodies_ = false, dead_ = false, bledOut_ = false, ragdoll_ = false;
+    // Locomotion: where it stands on the floor and which way it faces (+Z of the character).
+    glm::vec2 rootPos_{0.0f};
+    float rootYaw_ = -0.35f;
+    float walkPhase_ = 0.0f;   // advances with distance covered, drives the leg/arm cycle
+    bool moving_ = false, crawling_ = false;
+    float fallTimer_ = 0.0f;   // seconds since it fell
+    float blend_ = 1.0f;       // 0..1 from the ragdoll pose into the crawl pose
+    std::array<glm::mat4, PartCount> blendFrom_{};
     std::mt19937 rng_{1234}; // fixed seed keeps screenshots reproducible
 };

@@ -159,9 +159,9 @@ int run(int argc, char** argv) {
         }
         constexpr float kStep = 1.0f / 60.0f;
 
-        // Fires every caliber straight into a fresh head, torso and leg and prints what happened, to check tuning.
+        // Fires every caliber straight into a fresh head, torso, arm and leg and prints what happened, to check tuning.
         if (zombie && ballisticsReport) {
-            for (Zombie::Part part : {Zombie::Head, Zombie::Torso, Zombie::LegL})
+            for (Zombie::Part part : {Zombie::Head, Zombie::Torso, Zombie::ArmL, Zombie::LegL})
                 for (int cal = 0; cal < kCaliberCount; ++cal) {
                     zombie->reset(physics, 0.0f);
                     const glm::vec3 target = zombie->partCenter(part, physics);
@@ -171,13 +171,13 @@ int run(int argc, char** argv) {
                         stepProjectiles(shot, kStep, zombie.get(), physics, log, nullptr);
                         std::erase_if(shot, [](const Projectile& r) { return !r.alive; });
                     }
-                    const Zombie::Zone zone = part == Zombie::Head ? Zombie::ZoneHead : part == Zombie::Torso ? Zombie::ZoneThorax : Zombie::ZoneLegL;
+                    const Zombie::Zone zone = part == Zombie::Head ? Zombie::ZoneHead : part == Zombie::Torso ? Zombie::ZoneThorax : part == Zombie::ArmL ? Zombie::ZoneArmL : Zombie::ZoneLegL;
                     const Zombie::Health& h = zombie->health(zone);
                     std::printf("%-6s %-10s %6.0f J in  %5.0f J out  %4d voxels  %d frags  %-12s  %3.0f/%3.0f HP  bleed %.1f/s%s%s\n",
-                                part == Zombie::Head ? "head" : part == Zombie::Torso ? "torso" : "leg", kCalibers[cal].name, log.energyIn,
+                                part == Zombie::Head ? "head" : part == Zombie::Torso ? "torso" : part == Zombie::ArmL ? "arm" : "leg", kCalibers[cal].name, log.energyIn,
                                 log.energyOut, log.voxelsDestroyed, log.fragments, log.energyOut > 0 ? "exits" : "stops inside", h.hp, h.maxHp,
                                 h.bleedInternal + h.bleedExternal, zombie->dead() ? "  DEAD" : "",
-                                part == Zombie::LegL && !zombie->attached(part) ? "  LEG OFF" : "");
+                                part != Zombie::Head && part != Zombie::Torso && !zombie->attached(part) ? "  OFF" : "");
                 }
             // Spillover: a second round into a blacked-out leg spreads its damage over every part with health left.
             zombie->reset(physics, 0.0f);
@@ -218,6 +218,7 @@ int run(int argc, char** argv) {
         ShotLog shotLog;
         int caliber = 0;
         float timeScale = 1.0f; // slow motion, so rounds can be watched in flight
+        bool zombieWalks = true;
 
         Camera cam;
         double lastX = 0, lastY = 0, lastTime = glfwGetTime();
@@ -277,7 +278,7 @@ int run(int argc, char** argv) {
 
             // Scripted shots so the screenshot shows what each caliber does.
             if (zombie && screenshotPath && frame == 10)
-                for (auto [part, cal] : {std::pair{Zombie::LegL, 3}, {Zombie::ArmL, 2}, {Zombie::ArmR, 0}})
+                for (auto [part, cal] : {std::pair{Zombie::LegL, 3}, {Zombie::Torso, 0}})
                     fireAt(cal, zombie->partCenter(part, physics));
 
             // Fixed real-time steps; the time scale shrinks how much simulated time each one covers.
@@ -286,7 +287,7 @@ int run(int argc, char** argv) {
                 const float step = kStep * timeScale;
                 simTime += step;
                 if (zombie) {
-                    zombie->drive(physics, simTime, step);
+                    zombie->drive(physics, simTime, step, cam.position, zombieWalks);
                     zombie->bleed(physics, step);
                 }
                 physics.step(step);
@@ -350,6 +351,7 @@ int run(int argc, char** argv) {
                     ImGui::EndTabItem();
                 }
                 if (zombie && ImGui::BeginTabItem("Zombie")) {
+                    ImGui::Checkbox("Walk toward camera", &zombieWalks);
                     ImGui::SeparatorText("Show layers");
                     for (auto [layer, label] : {std::pair{Zombie::Skin, "Skin"}, {Zombie::Muscle, "Muscle"}, {Zombie::Bone, "Bone"}, {Zombie::Organ, "Organs"}})
                         if (bool on = zombie->layerVisible(layer); ImGui::Checkbox(label, &on)) zombie->setLayerVisible(layer, on);

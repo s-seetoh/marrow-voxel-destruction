@@ -231,6 +231,13 @@ constexpr float kMaxHp[Zombie::ZoneCount] = {45, 100, 80, 55, 55, 70, 70}; // he
 constexpr float kOrganBleed = 0.15f, kFragmentBleed = 0.1f, kWoundBleed = 0.4f, kStumpBleed = 1.0f;
 constexpr float kMaxBleed = 5.0f;
 constexpr float kFragmentThreshold = 60.0f; // J a round must dump into bone to shatter it
+constexpr float kWalkSpeed = 0.5f, kLimpSpeed = 0.2f;   // m/s standing; limping on one blacked-out leg
+constexpr float kCrawlSpeedPerArm = 0.12f;             // m/s per working arm when crawling
+constexpr float kStopDistance = 1.2f;                  // stops this far from its target
+constexpr float kTurnRate = 1.5f;                      // rad/s
+constexpr float kFallTime = 1.5f, kBlendTime = 0.5f;   // lie as a ragdoll, then blend into the crawl
+constexpr float kFloorLimit = 4.5f;                    // keeps it on the floor slab
+constexpr float kAmputationEnergy = 2500.0f; // J one round must dump into a limb to tear it off outright
 constexpr float kSpillFraction = 0.5f;      // share of what a blacked-out part can't absorb that spreads over the body
 
 Zombie::Zone zoneOf(int part, glm::ivec3 v) {
@@ -261,20 +268,6 @@ bool clipToBox(glm::vec3 a, glm::vec3 b, glm::vec3 dims, float& t0, float& t1) {
     }
     return true;
 }
-glm::quat poseRotation(int part, float t) {
-    const glm::vec3 X(1, 0, 0), Z(0, 0, 1);
-    switch (part) {
-    case Zombie::Head:
-        return glm::angleAxis(glm::radians(12.0f) + 0.05f * std::sin(0.9f * t), Z) *
-               glm::angleAxis(glm::radians(8.0f + 4.0f * std::sin(0.7f * t)), X);
-    case Zombie::ArmR: return glm::angleAxis(glm::radians(-80.0f + 6.0f * std::sin(1.3f * t)), X);
-    case Zombie::ArmL:
-        return glm::angleAxis(glm::radians(-30.0f + 12.0f * std::sin(1.1f * t + 1.0f)), X) *
-               glm::angleAxis(glm::radians(-8.0f), Z);
-    default: return glm::quat(1, 0, 0, 0);
-    }
-}
-
 } // namespace
 
 Zombie::Zombie(const std::string& skinPath) {
@@ -395,14 +388,67 @@ bool Zombie::exportDefaultSkin(const std::string& path) {
     return stbi_write_png(path.c_str(), kAtlasW, kAtlasH, 4, skin.data(), kAtlasW * 4) != 0;
 }
 
+glm::mat4 Zombie::rootTransform() const {
+    const glm::mat4 standing = glm::rotate(glm::translate(glm::mat4(1), {rootPos_.x, -0.5f, rootPos_.y}), rootYaw_, {0, 1, 0});
+    if (!crawling_) return standing;
+    // Prone: tipped forward onto its chest, head pointing the way it faces, torso resting on the floor.
+    const float halfDepth = kParts[Torso].size.z * kPx * 0.5f;
+    return glm::translate(standing, {0, halfDepth + 0.01f, 0}) * glm::rotate(glm::mat4(1), glm::half_pi<float>(), {1, 0, 0}) *
+           glm::translate(glm::mat4(1), -kParts[Torso].center * kPx);
+}
+
+glm::quat Zombie::partRotation(int part, float t) const {
+    const glm::vec3 X(1, 0, 0), Z(0, 0, 1);
+    const bool arm = part == ArmL || part == ArmR, leg = part == LegL || part == LegR;
+    const bool blacked = (arm || leg) && health_[part + 1].hp <= 0.0f;
+    const float side = part == ArmL || part == LegL ? 1.0f : -1.0f; // left and right move in opposite phase
+    const float stride = moving_ ? std::sin(walkPhase_) * side : 0.0f;
+
+    if (crawling_) { // body frame is lying face down: -180 degrees points an arm past the head, along the floor
+        if (part == Head) return glm::angleAxis(glm::radians(-50.0f), X); // lift the face to look ahead
+        if (arm) return blacked ? glm::quat(1, 0, 0, 0) : glm::angleAxis(glm::radians(-180.0f + 18.0f * stride), X);
+        return glm::angleAxis(glm::radians(4.0f * stride), X); // legs drag behind
+    }
+    switch (part) {
+    case Head:
+        return glm::angleAxis(glm::radians(12.0f) + 0.05f * std::sin(0.9f * t), Z) *
+               glm::angleAxis(glm::radians(8.0f + 4.0f * std::sin(0.7f * t)), X);
+    case ArmR:
+        if (blacked) return glm::angleAxis(0.05f * std::sin(1.7f * t), X); // hangs limp
+        return glm::angleAxis(glm::radians(-80.0f + 6.0f * std::sin(1.3f * t) + 8.0f * stride), X);
+    case ArmL:
+        if (blacked) return glm::angleAxis(0.05f * std::sin(1.7f * t), X);
+        return glm::angleAxis(glm::radians(-30.0f + 12.0f * std::sin(1.1f * t + 1.0f) + 8.0f * stride), X) *
+               glm::angleAxis(glm::radians(-8.0f), Z);
+    case LegL:
+    case LegR: return glm::angleAxis(glm::radians((blacked ? 5.0f : 25.0f) * stride), X); // a blacked-out leg drags stiffly
+    default: return glm::quat(1, 0, 0, 0);
+    }
+}
+
 glm::mat4 Zombie::poseWorld(Part part, float time) const {
     const PartDef& def = kParts[part];
-    const glm::mat4 root = glm::rotate(glm::translate(glm::mat4(1), {0, -0.5f, 0}), -0.35f, {0, 1, 0});
-    // A blacked-out arm hangs limp instead of reaching forward.
-    const bool limp = (part == ArmL || part == ArmR) && health_[part + 1].hp <= 0.0f;
-    const glm::quat rot = limp ? glm::angleAxis(0.05f * std::sin(1.7f * time), glm::vec3(1, 0, 0)) : poseRotation(part, time);
-    return root * glm::translate(glm::mat4(1), def.pivot * kPx) * glm::mat4_cast(rot) *
+    return rootTransform() * glm::translate(glm::mat4(1), def.pivot * kPx) * glm::mat4_cast(partRotation(part, time)) *
            glm::translate(glm::mat4(1), (def.center - def.pivot) * kPx);
+}
+
+bool Zombie::legsGone() const {
+    return !attached_[LegL] || !attached_[LegR] || (health_[ZoneLegL].hp <= 0.0f && health_[ZoneLegR].hp <= 0.0f);
+}
+
+void Zombie::stopRagdoll(Physics& physics) {
+    for (int p = 0; p < PartCount; ++p) {
+        if (joints_[p]) physics.removeJoint(joints_[p]);
+        joints_[p] = nullptr;
+        if (!attached_[p]) continue;
+        blendFrom_[p] = physics.transform(bodies_[p]);
+        physics.makeKinematic(bodies_[p]);
+    }
+    const glm::vec3 torso = glm::vec3(blendFrom_[Torso][3]);
+    rootPos_ = {torso.x, torso.z};
+    ragdoll_ = false;
+    crawling_ = true;
+    blend_ = 0.0f;
 }
 
 void Zombie::reset(Physics& physics, float time) {
@@ -413,6 +459,11 @@ void Zombie::reset(Physics& physics, float time) {
     if (hasBodies_)
         for (JPH::BodyID id : bodies_) physics.remove(id);
     for (int z = 0; z < ZoneCount; ++z) health_[z] = {kMaxHp[z], kMaxHp[z]}; // first: the pose depends on it
+    rootPos_ = glm::vec2(0.0f);
+    rootYaw_ = -0.35f;
+    walkPhase_ = fallTimer_ = 0.0f;
+    blend_ = 1.0f;
+    moving_ = crawling_ = false;
     for (int p = 0; p < PartCount; ++p) {
         const glm::mat4 m = poseWorld(Part(p), time);
         // 1 cm smaller than the mesh so parts never start out touching; touching boxes wedge a detached leg
@@ -428,12 +479,46 @@ void Zombie::reset(Physics& physics, float time) {
     for (int p = 0; p < PartCount; ++p) rebuildMesh(p);
 }
 
-void Zombie::drive(Physics& physics, float time, float dt) {
-    if (ragdoll_) return; // physics owns the body now
+void Zombie::drive(Physics& physics, float time, float dt, const glm::vec3& target, bool walk) {
+    if (!hasBodies_ || dead_) return;
+    if (!ragdoll_ && !crawling_ && legsGone()) ragdoll(physics, glm::vec3(0.0f)); // e.g. second leg bled to zero
+    if (ragdoll_) {
+        if ((fallTimer_ += dt) < kFallTime) return; // physics owns the body while it falls
+        stopRagdoll(physics);
+    }
+
+    // Turn towards the target and move: walk, limp, or pull itself along with whatever arms still work.
+    const glm::vec2 to = glm::vec2(target.x, target.z) - rootPos_;
+    float turn = std::atan2(to.x, to.y) - rootYaw_;
+    turn = std::remainder(turn, glm::two_pi<float>());
+    if (walk) rootYaw_ += std::clamp(turn, -kTurnRate * dt, kTurnRate * dt);
+    float speed;
+    if (crawling_) {
+        int arms = 0;
+        for (int p : {ArmL, ArmR}) arms += attached_[p] && health_[p + 1].hp > 0.0f;
+        speed = kCrawlSpeedPerArm * float(arms);
+    } else {
+        speed = health_[ZoneLegL].hp <= 0.0f || health_[ZoneLegR].hp <= 0.0f ? kLimpSpeed : kWalkSpeed;
+    }
+    moving_ = walk && speed > 0.0f && glm::length(to) > kStopDistance;
+    if (moving_) {
+        rootPos_ += glm::vec2(std::sin(rootYaw_), std::cos(rootYaw_)) * speed * dt;
+        rootPos_ = glm::clamp(rootPos_, glm::vec2(-kFloorLimit), glm::vec2(kFloorLimit));
+        walkPhase_ += speed * dt * (crawling_ ? 20.0f : 12.0f); // one stride cycle per ~0.5 m walked
+    }
+
+    blend_ = std::min(1.0f, blend_ + dt / kBlendTime);
+    const float k = glm::smoothstep(0.0f, 1.0f, blend_);
     for (int p = 0; p < PartCount; ++p) {
         if (!attached_[p]) continue;
         const glm::mat4 m = poseWorld(Part(p), time);
-        physics.moveKinematic(bodies_[p], glm::vec3(m[3]), glm::quat_cast(glm::mat3(m)), dt);
+        glm::vec3 pos(m[3]);
+        glm::quat rot = glm::quat_cast(glm::mat3(m));
+        if (k < 1.0f) { // ease out of the pose it fell into
+            pos = glm::mix(glm::vec3(blendFrom_[p][3]), pos, k);
+            rot = glm::slerp(glm::quat_cast(glm::mat3(blendFrom_[p])), rot, k);
+        }
+        physics.moveKinematic(bodies_[p], pos, rot, dt);
     }
 }
 
@@ -460,6 +545,7 @@ bool Zombie::hitVoxel(int p, glm::ivec3 v, float& energy, HitTally& tally, bool 
         breakVoxel(i, v); // the round stopped here, but what it left behind still broke the voxel
     }
 
+    tally.energy[p] += deposit;
     const Zone zone = zoneOf(p, v);
     tally.damage[zone] += deposit / kJoulesPerHp * st.hpWeight;
     if (layer == Organ) tally.bleed[zone] += kOrganBleed;
@@ -573,6 +659,8 @@ void Zombie::die(Physics& physics) {
 void Zombie::ragdoll(Physics& physics, const glm::vec3& push) {
     if (ragdoll_) return;
     ragdoll_ = true;
+    crawling_ = false;
+    fallTimer_ = 0.0f;
     for (int p = 0; p < PartCount; ++p)
         if (attached_[p]) physics.makeDynamic(bodies_[p], push, glm::vec3(0.0f));
     for (int p = 0; p < PartCount; ++p)
@@ -661,7 +749,8 @@ Zombie::Impact Zombie::impact(Physics& physics, const glm::vec3& a, const glm::v
     out.broken = std::move(tally.broken);
     if (!out.hit || dead_) return out;
 
-    // Apply what the round did: bleeding first, then damage, then limbs whose bone has been shot through.
+    // Apply what the round did: bleeding first, then damage, then limbs whose bone has been shot through or that
+    // took enough energy to be torn off.
     for (int z = 0; z < ZoneCount; ++z) {
         Health& h = health_[z];
         h.bleedInternal = std::min(kMaxBleed, h.bleedInternal + tally.bleed[z]);
@@ -671,7 +760,7 @@ Zombie::Impact Zombie::impact(Physics& physics, const glm::vec3& a, const glm::v
         if (tally.damage[z] > 0.0f) takeDamage(physics, Zone(z), tally.damage[z], false);
     const glm::vec3 push = glm::normalize(b - a) * 3.0f;
     for (int p = ArmL; p < PartCount && !dead_; ++p)
-        if (attached_[p] && dirty[p] && boneSevered(p)) {
+        if (attached_[p] && dirty[p] && (boneSevered(p) || tally.energy[p] >= kAmputationEnergy)) {
             detach(physics, p, push);
             if (p == LegL || p == LegR) ragdoll(physics, push * 0.2f); // nothing to stand on: the body falls
         }

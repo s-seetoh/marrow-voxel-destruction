@@ -29,6 +29,7 @@ public:
     void remove(JPH::BodyID id);
     void moveKinematic(JPH::BodyID id, const glm::vec3& pos, const glm::quat& rot, float dt);
     void makeDynamic(JPH::BodyID id, const glm::vec3& linearVelocity, const glm::vec3& angularVelocity);
+    void makeKinematic(JPH::BodyID id); // stops it and hands it back to moveKinematic()
     void addVelocity(JPH::BodyID id, const glm::vec3& delta);
     glm::mat4 transform(JPH::BodyID id) const;
 
