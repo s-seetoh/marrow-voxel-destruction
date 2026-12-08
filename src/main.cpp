@@ -132,6 +132,12 @@ int run(int argc, char** argv) {
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
     ImGui::GetIO().IniFilename = nullptr; // don't litter imgui.ini next to the exe
+    // Bake the font at 2x so the panel stays sharp when scaled up for big windows.
+    constexpr float kFontOversample = 2.0f;
+    ImFontConfig fontCfg;
+    fontCfg.SizePixels = 13.0f * kFontOversample;
+    ImGui::GetIO().Fonts->AddFontDefault(&fontCfg);
+    float uiScale = 0.0f;
     ImGui_ImplGlfw_InitForOpenGL(window, true);
     ImGui_ImplOpenGL3_Init("#version 460 core");
 
@@ -166,7 +172,7 @@ int run(int argc, char** argv) {
         int frame = 0;
 
         // Tweakable from the debug panel.
-        float sunAngle = 0.6f, sunHeight = 1.6f, ambient = 0.12f, shadowBias = 0.0015f;
+        float sunAngle = 5.2f, sunHeight = 0.7f, ambient = 0.12f, shadowBias = 0.0015f;
         bool sunMoving = true, shadows = true;
         glm::vec3 lightColor(1.0f, 0.95f, 0.9f);
 
@@ -175,6 +181,17 @@ int run(int argc, char** argv) {
             const float dt = screenshotPath ? kStep : std::min(float(glfwGetTime() - lastTime), 0.1f);
             lastTime = glfwGetTime();
             glfwPollEvents();
+            // The panel scales with the window: 1.0 at the default 720 px height.
+            int logicalW, logicalH;
+            glfwGetWindowSize(window, &logicalW, &logicalH);
+            if (const float s = std::clamp(float(logicalH) / 720.0f, 0.75f, 3.0f); logicalH > 0 && s != uiScale) {
+                uiScale = s;
+                ImGuiStyle style; // ScaleAllSizes compounds, so start from a fresh style each time
+                ImGui::StyleColorsDark(&style);
+                style.ScaleAllSizes(uiScale);
+                ImGui::GetStyle() = style;
+                ImGui::GetIO().FontGlobalScale = uiScale / kFontOversample;
+            }
             ImGui_ImplOpenGL3_NewFrame();
             ImGui_ImplGlfw_NewFrame();
             ImGui::NewFrame();
@@ -295,6 +312,15 @@ int run(int argc, char** argv) {
             lit.set("uAmbient", ambient);
             shadowMap.bind(1);
             drawScene(lit);
+
+            // The sun itself: a flat-coloured block out along the light direction. Drawn after the
+            // shadow pass so it casts no shadow.
+            lit.set("uUnlit", 1);
+            lit.set("uModel", glm::scale(glm::translate(glm::mat4(1), lightDir * 8.0f), glm::vec3(0.6f)));
+            glBindVertexArray(vao);
+            glDrawArrays(GL_TRIANGLES, 0, 36);
+            lit.set("uUnlit", 0);
+
             ImGui::Render();
             ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
 

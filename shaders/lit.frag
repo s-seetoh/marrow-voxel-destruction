@@ -15,6 +15,7 @@ uniform float uShininess;
 uniform float uAmbient;
 uniform float uShadowBias;        // slope-scaled depth bias
 uniform bool uShadows;
+uniform bool uUnlit;               // the sun marker: flat light colour, no shading
 
 out vec4 fragColor;
 
@@ -33,6 +34,7 @@ float shadowFactor(vec3 n, vec3 l) {
 
 // Blinn-Phong. Replaced by PBR later.
 void main() {
+    if (uUnlit) { fragColor = vec4(uLightColor, 1.0); return; }
     vec3 n = normalize(vNormal);
     vec3 l = normalize(uLightDir);
     vec3 v = normalize(uCameraPos - vWorldPos);

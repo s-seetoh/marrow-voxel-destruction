@@ -10,8 +10,8 @@ A real-time OpenGL 4.6 renderer written in modern C++, built up step by step fro
 - [x] Destructible blocky zombie: click a limb to knock it off. Attached parts are kinematic [Jolt Physics](https://github.com/jrouwe/JoltPhysics) bodies that follow an idle animation; a hit part turns into a dynamic rigid body that tumbles and collides with everything else
 - [x] Original procedurally generated pixel-art skin with an emissive glow mask, replaceable with your own PNG
 - [x] glTF 2.0 model loading (`.gltf` / `.glb`): node hierarchy, base-colour textures and factors, sRGB textures, bounds-checked against malformed files
-- [x] Shadow mapping: directional sun with a 2048Â² depth map, slope-scaled bias and 3Ã—3 hardware PCF for soft edges
-- [x] [Dear ImGui](https://github.com/ocornut/imgui) debug panel: FPS, sun angle/height/colour, ambient, shadow toggle and bias, reassemble button
+- [x] Shadow mapping: directional sun with a 2048Ã‚Â² depth map, slope-scaled bias and 3Ãƒâ€”3 hardware PCF for soft edges
+- [x] [Dear ImGui](https://github.com/ocornut/imgui) debug panel that scales with the window: FPS, sun angle/height/colour (the sun is drawn in the sky), ambient, shadow toggle and bias, reassemble button
 - [ ] PBR materials with image-based lighting
 - [ ] Deferred shading
 - [ ] HDR and bloom

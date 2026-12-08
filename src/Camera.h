@@ -6,9 +6,9 @@
 
 // Fly camera. Yaw/pitch in degrees; input handling lives in main so this stays windowing-agnostic.
 struct Camera {
-    glm::vec3 position{0.0f, 1.5f, 5.0f};
+    glm::vec3 position{0.0f, 2.0f, 7.0f};
     float yaw = -90.0f;
-    float pitch = -15.0f;
+    float pitch = -12.0f;
     float fov = 60.0f;
     float speed = 4.0f;
     float sensitivity = 0.12f;
