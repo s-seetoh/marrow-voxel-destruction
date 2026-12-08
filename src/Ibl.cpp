@@ -77,7 +77,7 @@ Ibl::Ibl(const std::string& hdrPath, GLuint cubeVao) {
     }
     env_ = makeCubemap(kEnvSize, true);
     {
-        Shader s(SHADER_DIR "ibl_cube.vert", SHADER_DIR "ibl_env.frag");
+        Shader s(shaderPath("ibl_cube.vert"), shaderPath("ibl_env.frag"));
         s.use();
         s.set("uFromImage", int(equirect != 0));
         s.set("uEquirect", 0);
@@ -93,7 +93,7 @@ Ibl::Ibl(const std::string& hdrPath, GLuint cubeVao) {
     // 2. Diffuse irradiance.
     irradiance_ = makeCubemap(kIrradianceSize, false);
     {
-        Shader s(SHADER_DIR "ibl_cube.vert", SHADER_DIR "ibl_irradiance.frag");
+        Shader s(shaderPath("ibl_cube.vert"), shaderPath("ibl_irradiance.frag"));
         s.use();
         s.set("uEnv", 0);
         glBindTexture(GL_TEXTURE_CUBE_MAP, env_);
@@ -103,7 +103,7 @@ Ibl::Ibl(const std::string& hdrPath, GLuint cubeVao) {
     // 3. Specular, one roughness per mip.
     prefiltered_ = makeCubemap(kPrefilterSize, true);
     {
-        Shader s(SHADER_DIR "ibl_cube.vert", SHADER_DIR "ibl_prefilter.frag");
+        Shader s(shaderPath("ibl_cube.vert"), shaderPath("ibl_prefilter.frag"));
         s.use();
         s.set("uEnv", 0);
         s.set("uEnvSize", float(kEnvSize));
@@ -125,7 +125,7 @@ Ibl::Ibl(const std::string& hdrPath, GLuint cubeVao) {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     {
-        Shader s(SHADER_DIR "fullscreen.vert", SHADER_DIR "ibl_brdf.frag");
+        Shader s(shaderPath("fullscreen.vert"), shaderPath("ibl_brdf.frag"));
         s.use();
         glBindFramebuffer(GL_FRAMEBUFFER, fbo);
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, brdfLut_, 0);

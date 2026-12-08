@@ -1,5 +1,11 @@
 #include "Shader.h"
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#endif
 #include <glm/gtc/type_ptr.hpp>
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <stdexcept>
@@ -32,6 +38,21 @@ GLuint compile(GLenum type, const std::string& path) {
 }
 
 } // namespace
+
+std::string shaderPath(const char* file) {
+    static const std::string dir = [] {
+#ifdef _WIN32
+        wchar_t exe[MAX_PATH];
+        const DWORD n = GetModuleFileNameW(nullptr, exe, MAX_PATH);
+        if (n > 0 && n < MAX_PATH) {
+            const std::filesystem::path beside = std::filesystem::path(exe).parent_path() / "shaders";
+            if (std::filesystem::is_directory(beside)) return beside.string() + "/";
+        }
+#endif
+        return std::string(SHADER_DIR);
+    }();
+    return dir + file;
+}
 
 Shader::Shader(const std::string& vertPath, const std::string& fragPath) {
     GLuint vs = compile(GL_VERTEX_SHADER, vertPath);

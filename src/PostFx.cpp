@@ -26,10 +26,10 @@ void requireComplete(const char* what) {
 } // namespace
 
 PostFx::PostFx()
-    : down_(SHADER_DIR "fullscreen.vert", SHADER_DIR "bloom_down.frag"),
-      up_(SHADER_DIR "fullscreen.vert", SHADER_DIR "bloom_up.frag"),
-      composite_(SHADER_DIR "fullscreen.vert", SHADER_DIR "composite.frag"),
-      fxaa_(SHADER_DIR "fullscreen.vert", SHADER_DIR "fxaa.frag") {
+    : down_(shaderPath("fullscreen.vert"), shaderPath("bloom_down.frag")),
+      up_(shaderPath("fullscreen.vert"), shaderPath("bloom_up.frag")),
+      composite_(shaderPath("fullscreen.vert"), shaderPath("composite.frag")),
+      fxaa_(shaderPath("fullscreen.vert"), shaderPath("fxaa.frag")) {
     glGenVertexArrays(1, &emptyVao_);
 }
 

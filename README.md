@@ -10,6 +10,8 @@
 ![CMake](https://img.shields.io/badge/CMake-3.24%2B-064F8C?logo=cmake&logoColor=white)
 ![Platform](https://img.shields.io/badge/platform-Windows-0078D6)
 
+**[Download for Windows](https://github.com/s-seetoh/marrow-voxel-destruction/releases/latest)**
+
 <img src="docs/demo-destruction.gif" alt="A voxel zombie walks in, takes a 7.62 to the stomach, loses its lower leg to a .50 BMG, falls and crawls toward the camera" width="800">
 
 </div>
@@ -28,6 +30,7 @@ Marrow simulates gunshot damage through a voxel body built in layers: skin, musc
 - [Getting started](#getting-started)
 - [Controls](#controls)
 - [Debug tools](#debug-tools)
+- [Testing](#testing)
 - [Project structure](#project-structure)
 - [Built with](#built-with)
 - [References](#references)
@@ -135,7 +138,13 @@ A limb comes off when its bone is shot through or its joint end is destroyed. A 
 
 ## Getting started
 
-### Prerequisites
+### Download
+
+Get `Marrow-<version>-win64.zip` from the [latest release](https://github.com/s-seetoh/marrow-voxel-destruction/releases/latest), unzip it anywhere and run `marrow.exe`. It needs 64-bit Windows 10 or 11 and a graphics driver with OpenGL 4.6 support; the Visual C++ runtime is included.
+
+### Building from source
+
+#### Prerequisites
 
 - CMake 3.24 or newer
 - A C++20 compiler (developed with Visual Studio 2022)
@@ -143,7 +152,7 @@ A limb comes off when its bone is shot through or its joint end is destroyed. A 
 
 All other dependencies are fetched automatically by CMake.
 
-### Build
+#### Build
 
 ```sh
 git clone https://github.com/s-seetoh/marrow-voxel-destruction.git
@@ -152,7 +161,7 @@ cmake -S . -B build
 cmake --build build --config Release
 ```
 
-### Run
+#### Run
 
 ```sh
 ./build/Release/marrow
@@ -167,6 +176,8 @@ cmake --build build --config Release
 | `--screenshot file.png` | Render a scripted scene to a PNG and exit |
 | `--ballistics-report` | Print the ballistics and health test results, then exit |
 | `--demo name dir` | Record a scripted clip (`destruction`, `slowmo`, `layers`, `lighting`) as PNG frames in `dir`, then exit |
+
+To package a zip like the release one, run `cpack --config build/CPackConfig.cmake -C Release -B build/package` after a Release build. Pushing a `v*` tag does the same on GitHub Actions and publishes it as a release.
 
 Turn recorded frames into a GIF with `python tools/make_gif.py dir out.gif` (needs Pillow).
 
@@ -196,8 +207,42 @@ A [Dear ImGui](https://github.com/ocornut/imgui) panel scales with the window an
 
 A health overlay in the top-right corner shows each zone's health, bleed rate, blacked-out or lost parts, and whether the zombie is down, dead or bled out.
 
-## Project structure
+## Testing
 
+### Try it out
+
+A two-minute tour of the main features, using the release build or your own:
+
+1. Run `marrow.exe`. The zombie starts walking toward you. Hold the right mouse button to aim with the crosshair.
+2. Press 1 for the 9mm and shoot the chest a couple of times. It keeps coming, and the health overlay in the top right shows the thorax dropping and starting to bleed.
+3. Press 4 for the .50 BMG and shoot a leg. The lower leg flies off as a separate chunk, the zombie falls, and after a moment it starts crawling toward you.
+4. Press R to put it back together. In the debug panel's Ballistics tab, drag Time scale down to 0.01 and fire again to watch the tracer fly and the blood spray in slow motion.
+5. In the Zombie tab, untick Skin and Muscle to see the skeleton and organs, then shoot it to see the holes go through bone.
+6. In the Lighting tab, drag Sky light and Intensity down until it's dark, then fire: every muzzle flash and tracer lights up the floor around it.
+7. Still in the Lighting tab, set Floor metallic to 1 and Floor roughness to about 0.1 to turn the floor into a mirror for the sky.
+
+### Automated checks
+
+```sh
+marrow --ballistics-report
+```
+
+This fires scripted shots into a fresh zombie, prints the results and exits. It doesn't pass or fail on its own; compare the output with what the current build gives:
+
+| Section | What it checks | Current result |
+|---|---|---|
+| Caliber rows | Every caliber into the head, torso, an arm and a leg | The 9mm stops inside every time and leaves the head at 8/80; the rifles exit; the .50 kills through the head or torso and cuts an arm or leg through, leaving a stump and one debris chunk |
+| Spill-over | A second 7.62 into a blacked-out leg | 8 HP spreads to every other zone |
+| Severed limb | A 7.62 into a leg that has already come off | Total health unchanged (321 before and after) |
+| Legless crawl | Both legs shot off, then 6 s of movement | Crawls 0.96 m in 4 s, and still 0.38 m with both arms blacked out |
+| Debris | .50 rounds grazing a corner and going through limbs | One chunk breaks off each time |
+| Bleed-out | One 7.62 through the thorax, then bleeding only | Dies after about 4 s |
+
+For changes to rendering or animation, `marrow --screenshot out.png` renders the scripted scene used for the README to a single image, and `marrow --demo <name> <dir>` records a whole clip (see [Run](#run)) to compare frame by frame.
+
+Every push is also built on GitHub Actions; the badge at the top shows the latest result.
+
+## Project structure
 ```
 src/
   main.cpp          Window, main loop, debug UI, ballistics report, demo recording
@@ -214,6 +259,7 @@ src/
 shaders/            GLSL: G-buffer, deferred lighting, IBL bakes, bloom, composite, FXAA, shadows
 assets/             Sample glTF model
 tools/make_gif.py   Builds the README GIFs from --demo frames
+packaging/          Readme shipped in the release zip
 docs/               README GIFs
 ```
 

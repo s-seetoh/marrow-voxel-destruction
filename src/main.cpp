@@ -147,11 +147,11 @@ int run(int argc, char** argv) {
 
     int exitCode = 0;
     {
-        Shader lit(SHADER_DIR "lit.vert", SHADER_DIR "gbuffer.frag"); // geometry pass: surfaces into the G-buffer
-        Shader deferredLight(SHADER_DIR "fullscreen.vert", SHADER_DIR "deferred_light.frag");
+        Shader lit(shaderPath("lit.vert"), shaderPath("gbuffer.frag")); // geometry pass: surfaces into the G-buffer
+        Shader deferredLight(shaderPath("fullscreen.vert"), shaderPath("deferred_light.frag"));
         GBuffer gbuffer;
         constexpr size_t kMaxPointLights = 64; // matches deferred_light.frag
-        Shader depth(SHADER_DIR "depth.vert", SHADER_DIR "depth.frag");
+        Shader depth(shaderPath("depth.vert"), shaderPath("depth.frag"));
         ShadowMap shadowMap(2048);
         Particles fx(vbo);
         PostFx post; // MSAA happens in its HDR target, so the window itself needs none

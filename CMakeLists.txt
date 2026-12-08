@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(Marrow LANGUAGES CXX C)
+project(Marrow VERSION 1.0.0 LANGUAGES CXX C)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -48,10 +48,28 @@ target_link_libraries(imgui PUBLIC glfw)
 
 add_executable(marrow src/main.cpp src/Shader.cpp src/Model.cpp src/Physics.cpp src/Zombie.cpp src/ShadowMap.cpp src/Ballistics.cpp src/Particles.cpp src/Ibl.cpp src/PostFx.cpp src/GBuffer.cpp)
 target_link_libraries(marrow PRIVATE glfw glm::glm libglew_static tinygltf Jolt imgui)
-# shortcut: shaders/assets load from the source tree, switch to copying them next to the exe when packaging a release.
+# Development fallback for shaderPath(); a packaged build finds the shaders folder next to the exe instead.
 target_compile_definitions(marrow PRIVATE
-  SHADER_DIR="${CMAKE_SOURCE_DIR}/shaders/"
-  ASSET_DIR="${CMAKE_SOURCE_DIR}/assets/")
+  SHADER_DIR="${CMAKE_SOURCE_DIR}/shaders/")
+
+# Package: cmake --build build --config Release && cpack --config build/CPackConfig.cmake -C Release
+# gives a zip with the exe, the shaders, the sample model, the MSVC runtime DLLs and a short readme.
+# Everything goes in the "app" component; the dependencies' own install rules (headers, static libs) are left out.
+install(TARGETS marrow RUNTIME DESTINATION . COMPONENT app)
+install(DIRECTORY shaders/ DESTINATION shaders COMPONENT app)
+install(DIRECTORY assets/models/ DESTINATION models COMPONENT app)
+install(FILES packaging/README.txt DESTINATION . COMPONENT app)
+set(CMAKE_INSTALL_SYSTEM_RUNTIME_DESTINATION .)
+set(CMAKE_INSTALL_SYSTEM_RUNTIME_COMPONENT app)
+include(InstallRequiredSystemLibraries) # vcruntime/msvcp DLLs beside the exe, so no redistributable install is needed
+set(CPACK_GENERATOR ZIP)
+set(CPACK_COMPONENTS_ALL app)
+set(CPACK_ARCHIVE_COMPONENT_INSTALL ON)           # honour the component list...
+set(CPACK_COMPONENTS_GROUPING ALL_COMPONENTS_IN_ONE) # ...in a single zip
+set(CPACK_PACKAGE_FILE_NAME "Marrow-${PROJECT_VERSION}-win64")
+set(CPACK_INCLUDE_TOPLEVEL_DIRECTORY ON)
+set(CPACK_COMPONENT_INCLUDE_TOPLEVEL_DIRECTORY ON) # unzips into one Marrow-<version>-win64 folder
+include(CPack)
 
 if(MSVC)
   target_compile_options(marrow PRIVATE /W4 /permissive-)

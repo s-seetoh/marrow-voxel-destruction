@@ -3,6 +3,10 @@
 #include <glm/glm.hpp>
 #include <string>
 
+// Full path of a shader file: the "shaders" folder next to the executable when there is one (a packaged
+// build), otherwise the source tree's (a development build).
+std::string shaderPath(const char* file);
+
 // Owns one linked GL program. Throws std::runtime_error with the GL log on compile/link failure.
 class Shader {
 public:
