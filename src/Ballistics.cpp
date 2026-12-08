@@ -37,7 +37,7 @@ void stepProjectiles(std::vector<Projectile>& rounds, float dt, Zombie* zombie, 
             const float energyIn = r.energy;
             const Zombie::Impact hit = zombie->impact(physics, r.pos, end, r.energy);
             if (hit.hit) {
-                log = {r.caliber, energyIn, r.energy, hit.voxelsDestroyed, hit.fragments};
+                log = {r.caliber, energyIn, r.energy, hit.voxelsDestroyed, hit.fragments, hit.debris};
                 if (fx) {
                     // One particle per broken voxel, thinned out for huge wounds so a .50 doesn't flood the scene.
                     const glm::vec3 dir = glm::normalize(r.vel);

@@ -50,6 +50,7 @@ public:
         float t = 1.0f;          // where along the segment the round stopped (1 = it kept going)
         int voxelsDestroyed = 0;
         int fragments = 0;       // bone and bullet fragments thrown off by bone hits
+        int debris = 0;          // chunks cut loose that now fly as their own physics bodies
         std::vector<BrokenVoxel> broken; // voxels the round itself broke (not hidden fragment damage), for effects
     };
     // Pushes a round along the world-space segment a->b through every part it crosses, spending energy in each
@@ -78,14 +79,17 @@ public:
 private:
     // Damage and bleeding gathered while one round passes through, applied when it is done.
     struct HitTally {
-        int destroyed = 0, fragments = 0;
+        int destroyed = 0, fragments = 0, debris = 0;
         glm::vec3 dir{0.0f};                       // round direction in the current part's voxel space
         glm::mat4 toWorld{1.0f};                   // current part's voxel-grid corner space to world
         std::vector<BrokenVoxel> broken;
         std::array<float, ZoneCount> damage{};     // HP
         std::array<float, PartCount> energy{};     // J dumped into each part
+        std::array<float, PartCount> hitRowSum{};  // where along each part the round passed (voxel rows), for cuts
+        std::array<int, PartCount> hitCount{};
         std::array<float, ZoneCount> bleed{};      // internal bleeding added, HP/s
         std::array<bool, ZoneCount> skinBroken{};  // an open wound, bleeds externally
+        std::array<int, ZoneCount> holeVoxels{};   // voxels blown out of each zone: bigger holes bleed more
     };
 
     glm::mat4 rootTransform() const;                     // standing on its feet, or lying prone when crawling
@@ -94,7 +98,14 @@ private:
     void stopRagdoll(Physics& physics);                  // fallen and settled: back to animated, crawling
     bool legsGone() const;                               // a leg lost, or both blacked out: it can't stand
     void rebuildMesh(int part); // re-mesh one part after its voxels change
-    void fillVoxels();          // every part back to its intact layers
+    // Visible faces of a voxel grid laid out like part's (its skin mapping), in part-local metres.
+    std::vector<float> meshVoxels(int part, const std::vector<uint8_t>& voxels) const;
+    // After a hit: pieces of the part no longer connected to the rest break off as debris (or particles if tiny).
+    // The piece kept is the one still joined at the neck/shoulder/hip; anchorLost reports that end is gone.
+    void splitIslands(Physics& physics, int part, HitTally& tally, const glm::vec3& push, bool& anchorLost);
+    void spawnDebris(Physics& physics, int part, const std::vector<size_t>& cells, const glm::vec3& push);
+    void removeDebris(Physics& physics, size_t index);
+    void resetCollisionGroups();    void fillVoxels();          // every part back to its intact layers
     // Spends energy in voxel v; returns false if the round stops there. Fragments don't throw more fragments.
     bool hitVoxel(int part, glm::ivec3 v, float& energy, HitTally& tally, bool fragment);
     void throwFragments(int part, glm::ivec3 from, float deposit, HitTally& tally);
@@ -116,6 +127,15 @@ private:
     std::array<JPH::BodyID, PartCount> bodies_{};
     std::array<bool, PartCount> attached_{};
     std::array<Health, ZoneCount> health_{};
+    struct Debris {
+        int part;                     // whose skin and voxel layout it came from
+        std::vector<uint8_t> voxels;  // that part's grid, holding only this chunk
+        glm::vec3 offset;             // chunk centre relative to the part centre, part-local metres
+        JPH::BodyID body;
+        GLuint vao = 0, vbo = 0;
+        GLsizei vertexCount = 0;
+    };
+    std::vector<Debris> debris_;
     std::array<JPH::Constraint*, PartCount> joints_{}; // ragdoll joint to the torso, per part (owned by Physics)
     JPH::Ref<JPH::GroupFilterTable> collisionGroups_; // jointed neighbours don't collide with each other
     bool hasBodies_ = false, dead_ = false, bledOut_ = false, ragdoll_ = false;

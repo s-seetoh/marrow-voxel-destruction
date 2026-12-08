@@ -6,6 +6,7 @@
 #include <stb_image_write.h>
 
 #include <algorithm>
+#include <climits>
 #include <cstdint>
 #include <stdexcept>
 #include <vector>
@@ -210,7 +211,24 @@ const glm::vec4 kLayerLook[] = {
 };
 
 constexpr int kVertexFloats = 12; // position 3, normal 3, uv 2, layer look 4
+constexpr size_t kMinDebrisVoxels = 4; // smaller loose bits become particles instead of physics bodies
+constexpr size_t kMaxDebris = 48;      // oldest chunk goes first
+constexpr uint32_t kDebrisGroup = Zombie::PartCount; // collision subgroup shared by all debris
 
+// One VAO per voxel mesh, with the vertex layout meshVoxels() writes.
+void makeVoxelVao(GLuint& vao, GLuint& vbo) {
+    glGenVertexArrays(1, &vao);
+    glGenBuffers(1, &vbo);
+    glBindVertexArray(vao);
+    glBindBuffer(GL_ARRAY_BUFFER, vbo);
+    const GLsizei stride = kVertexFloats * sizeof(float);
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, stride, (void*)0);
+    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, stride, (void*)(3 * sizeof(float)));
+    glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, stride, (void*)(6 * sizeof(float)));
+    glVertexAttribPointer(3, 4, GL_FLOAT, GL_FALSE, stride, (void*)(8 * sizeof(float)));
+    for (GLuint i = 0; i < 4; ++i) glEnableVertexAttribArray(i);
+    glBindVertexArray(0);
+}
 // How each layer takes a round. Passing one voxel costs max(minLoss, energy * drag): a floor for slow rounds,
 // plus drag so fast, heavy rounds dump more energy per voxel. A voxel breaks once it has absorbed durability.
 // Tuned so a 9mm stops in ~35 cm of muscle and often stays inside the skull, while rifle rounds exit.
@@ -226,10 +244,12 @@ const LayerStats kLayerStats[] = {
     {25.0f, 0.04f, 40.0f, 3.0f},     // Organ
 };
 constexpr float kJoulesPerHp = 20.0f;
-constexpr float kMaxHp[Zombie::ZoneCount] = {45, 100, 80, 55, 55, 70, 70}; // head, thorax, stomach, arms, legs
-// Bleeding, in HP per second: each organ voxel hit, each voxel a fragment tears, each open wound, each lost limb.
-constexpr float kOrganBleed = 0.15f, kFragmentBleed = 0.1f, kWoundBleed = 0.4f, kStumpBleed = 1.0f;
-constexpr float kMaxBleed = 5.0f;
+constexpr float kMaxHp[Zombie::ZoneCount] = {80, 100, 80, 55, 55, 70, 70}; // head, thorax, stomach, arms, legs
+// Bleeding, in HP per second: each organ voxel hit, each voxel a fragment tears, each open wound, each limb shot or
+// cut off (on the thorax), and per voxel blown out of a hole in the head or torso.
+constexpr float kOrganBleed = 0.15f, kFragmentBleed = 0.1f, kWoundBleed = 0.4f, kStumpBleed = 3.0f;
+constexpr float kHoleBleedPerVoxel = 0.03f;
+constexpr float kMaxBleed = 8.0f; // per zone
 constexpr float kFragmentThreshold = 60.0f; // J a round must dump into bone to shatter it
 constexpr float kWalkSpeed = 0.5f, kLimpSpeed = 0.2f;   // m/s standing; limping on one blacked-out leg
 constexpr float kCrawlSpeedPerArm = 0.12f;             // m/s per working arm when crawling
@@ -237,7 +257,7 @@ constexpr float kStopDistance = 1.2f;                  // stops this far from it
 constexpr float kTurnRate = 1.5f;                      // rad/s
 constexpr float kFallTime = 1.5f, kBlendTime = 0.5f;   // lie as a ragdoll, then blend into the crawl
 constexpr float kFloorLimit = 4.5f;                    // keeps it on the floor slab
-constexpr float kAmputationEnergy = 2500.0f; // J one round must dump into a limb to tear it off outright
+constexpr float kAmputationEnergy = 2500.0f; // J one round must dump into a limb to cut it through at the wound
 constexpr float kSpillFraction = 0.5f;      // share of what a blacked-out part can't absorb that spreads over the body
 
 Zombie::Zone zoneOf(int part, glm::ivec3 v) {
@@ -271,10 +291,7 @@ bool clipToBox(glm::vec3 a, glm::vec3 b, glm::vec3 dims, float& t0, float& t1) {
 } // namespace
 
 Zombie::Zombie(const std::string& skinPath) {
-    // Parts joined in the ragdoll (and the two legs, side by side at the hips) pass through each other.
-    collisionGroups_ = new JPH::GroupFilterTable(PartCount);
-    for (int p : {Head, ArmL, ArmR, LegL, LegR}) collisionGroups_->DisableCollision(Torso, p);
-    collisionGroups_->DisableCollision(LegL, LegR);
+    resetCollisionGroups();
     std::vector<uint8_t> skin;
     if (skinPath.empty()) {
         skin = makeDefaultSkin();
@@ -298,21 +315,11 @@ Zombie::Zombie(const std::string& skinPath) {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 
-    glGenVertexArrays(PartCount, vaos_.data());
-    glGenBuffers(PartCount, vbos_.data());
     fillVoxels();
     for (int p = 0; p < PartCount; ++p) {
-        glBindVertexArray(vaos_[p]);
-        glBindBuffer(GL_ARRAY_BUFFER, vbos_[p]);
-        const GLsizei stride = kVertexFloats * sizeof(float);
-        glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, stride, (void*)0);
-        glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, stride, (void*)(3 * sizeof(float)));
-        glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, stride, (void*)(6 * sizeof(float)));
-        glVertexAttribPointer(3, 4, GL_FLOAT, GL_FALSE, stride, (void*)(8 * sizeof(float)));
-        for (GLuint i = 0; i < 4; ++i) glEnableVertexAttribArray(i);
+        makeVoxelVao(vaos_[p], vbos_[p]);
         rebuildMesh(p);
     }
-    glBindVertexArray(0);
 }
 
 void Zombie::fillVoxels() {
@@ -327,6 +334,10 @@ void Zombie::fillVoxels() {
 }
 
 Zombie::~Zombie() {
+    for (const Debris& d : debris_) { // their physics bodies go with the physics world
+        glDeleteBuffers(1, &d.vbo);
+        glDeleteVertexArrays(1, &d.vao);
+    }
     glDeleteTextures(1, &tex_);
     glDeleteBuffers(PartCount, vbos_.data());
     glDeleteVertexArrays(PartCount, vaos_.data());
@@ -335,9 +346,15 @@ Zombie::~Zombie() {
 // Emits every voxel face whose neighbour is empty. Faces on the part's outer surface sample the skin atlas
 // (each skin pixel covers 2x2 voxels); faces exposed inside the part show their layer's material.
 void Zombie::rebuildMesh(int p) {
+    const std::vector<float> mesh = meshVoxels(p, voxels_[p]);
+    glBindBuffer(GL_ARRAY_BUFFER, vbos_[p]);
+    glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(mesh.size() * sizeof(float)), mesh.data(), GL_DYNAMIC_DRAW);
+    vertexCounts_[p] = GLsizei(mesh.size() / kVertexFloats);
+}
+
+std::vector<float> Zombie::meshVoxels(int p, const std::vector<uint8_t>& vox) const {
     const PartDef& def = kParts[p];
     const glm::ivec3 dims = voxelDims(p);
-    const std::vector<uint8_t>& vox = voxels_[p];
     auto inside = [&](glm::ivec3 v) { return glm::all(glm::greaterThanEqual(v, glm::ivec3(0))) && glm::all(glm::lessThan(v, dims)); };
     auto solid = [&](glm::ivec3 v) {
         return inside(v) && layerVisible_[vox[voxelIndex(v, dims)]];
@@ -372,15 +389,146 @@ void Zombie::rebuildMesh(int p) {
                                                  uv[i].y / kAtlasH, look.r, look.g, look.b, look.a});
                 }
             }
-    glBindBuffer(GL_ARRAY_BUFFER, vbos_[p]);
+    return mesh;
+}
+
+void Zombie::resetCollisionGroups() {
+    // Parts joined in the ragdoll (and the two legs, side by side at the hips) pass through each other, and debris
+    // passes through the body it came from: it spawns inside that part's (uncarved) physics box.
+    collisionGroups_ = new JPH::GroupFilterTable(PartCount + 1);
+    for (int p : {Head, ArmL, ArmR, LegL, LegR}) collisionGroups_->DisableCollision(Torso, p);
+    collisionGroups_->DisableCollision(LegL, LegR);
+    for (int p = 0; p < PartCount; ++p) collisionGroups_->DisableCollision(uint32_t(p), kDebrisGroup);
+}
+
+void Zombie::splitIslands(Physics& physics, int p, HitTally& tally, const glm::vec3& push, bool& anchorLost) {
+    anchorLost = false;
+    const glm::ivec3 dims = voxelDims(p);
+    std::vector<uint8_t>& vox = voxels_[p];
+    const bool jointed = attached_[p] && p != Torso;
+    auto inAnchor = [&](int y) { return p == Head ? y <= 3 : y >= dims.y - 2; }; // the neck end, or the shoulder/hip joint
+
+    // Flood-fill the solid voxels into connected islands (6-neighbour), counting how much of each is at the joint.
+    std::vector<int> label(vox.size(), -1);
+    std::vector<std::vector<size_t>> islands;
+    std::vector<int> anchored;
+    std::vector<size_t> stack;
+    for (size_t start = 0; start < vox.size(); ++start) {
+        if (vox[start] == Empty || label[start] >= 0) continue;
+        const int id = int(islands.size());
+        islands.emplace_back();
+        anchored.push_back(0);
+        label[start] = id;
+        stack.push_back(start);
+        while (!stack.empty()) {
+            const size_t i = stack.back();
+            stack.pop_back();
+            islands[id].push_back(i);
+            const glm::ivec3 v(int(i % dims.x), int(i / dims.x % dims.y), int(i / (size_t(dims.x) * dims.y)));
+            anchored[id] += inAnchor(v.y);
+            for (const glm::ivec3& d : {glm::ivec3(1, 0, 0), glm::ivec3(-1, 0, 0), glm::ivec3(0, 1, 0), glm::ivec3(0, -1, 0),
+                                        glm::ivec3(0, 0, 1), glm::ivec3(0, 0, -1)}) {
+                const glm::ivec3 n = v + d;
+                if (glm::any(glm::lessThan(n, glm::ivec3(0))) || glm::any(glm::greaterThanEqual(n, dims))) continue;
+                const size_t ni = voxelIndex(n, dims);
+                if (vox[ni] != Empty && label[ni] < 0) {
+                    label[ni] = id;
+                    stack.push_back(ni);
+                }
+            }
+        }
+    }
+    if (islands.size() <= 1) { // still in one piece; it only comes away if nothing is left at the joint
+        anchorLost = jointed && !islands.empty() && anchored[0] == 0;
+        return;
+    }
+
+    size_t keep = 0, largest = 0;
+    for (size_t k = 1; k < islands.size(); ++k) {
+        if (islands[k].size() > islands[largest].size()) largest = k;
+        if (anchored[k] > anchored[keep] || (anchored[k] == anchored[keep] && islands[k].size() > islands[keep].size())) keep = k;
+    }
+    // The joint end is gone, or only a sliver (2 rows or less) is left there: the rest of the part comes away whole.
+    auto rowSpan = [&](size_t k) {
+        int lo = INT_MAX, hi = INT_MIN;
+        for (size_t i : islands[k]) {
+            const int y = int(i / dims.x % dims.y);
+            lo = std::min(lo, y);
+            hi = std::max(hi, y);
+        }
+        return hi - lo + 1;
+    };
+    if (!jointed) keep = largest;
+    else if (anchored[keep] == 0 || (keep != largest && rowSpan(keep) <= 2)) {
+        anchorLost = true;
+        keep = largest;
+    }
+
+    const glm::mat4 gridToWorld = physics.transform(bodies_[p]) * glm::scale(glm::mat4(1.0f), glm::vec3(kVox)) *
+                                  glm::translate(glm::mat4(1.0f), -glm::vec3(dims) * 0.5f);
+    for (size_t k = 0; k < islands.size(); ++k) {
+        if (k == keep) continue;
+        if (islands[k].size() >= kMinDebrisVoxels) {
+            spawnDebris(physics, p, islands[k], push);
+            ++tally.debris;
+            continue;
+        }
+        for (size_t i : islands[k]) { // too small to bother simulating: spray it as particles
+            const glm::vec3 cell(float(i % dims.x), float(i / dims.x % dims.y), float(i / (size_t(dims.x) * dims.y)));
+            tally.broken.push_back({glm::vec3(gridToWorld * glm::vec4(cell + 0.5f, 1.0f)), Layer(vox[i])});
+            vox[i] = Empty;
+        }
+    }
+}
+
+void Zombie::spawnDebris(Physics& physics, int p, const std::vector<size_t>& cells, const glm::vec3& push) {
+    if (debris_.size() >= kMaxDebris) removeDebris(physics, 0);
+    const glm::ivec3 dims = voxelDims(p);
+    Debris d;
+    d.part = p;
+    d.voxels.assign(voxels_[p].size(), Empty);
+    glm::ivec3 lo(INT_MAX), hi(INT_MIN);
+    for (size_t i : cells) {
+        const glm::ivec3 v(int(i % dims.x), int(i / dims.x % dims.y), int(i / (size_t(dims.x) * dims.y)));
+        lo = glm::min(lo, v);
+        hi = glm::max(hi, v);
+        d.voxels[i] = voxels_[p][i];
+        voxels_[p][i] = Empty;
+    }
+    const glm::vec3 size = glm::vec3(hi - lo + 1);
+    d.offset = (glm::vec3(lo) + size * 0.5f - glm::vec3(dims) * 0.5f) * kVox;
+    const glm::mat4 world = physics.transform(bodies_[p]) * glm::translate(glm::mat4(1.0f), d.offset);
+    d.body = physics.addBox(glm::max(size * kVox * 0.5f - 0.005f, glm::vec3(0.01f)), glm::vec3(world[3]),
+                            glm::quat_cast(glm::mat3(world)), JPH::EMotionType::Dynamic);
+    physics.setCollisionGroup(d.body, collisionGroups_, 0, kDebrisGroup);
+    std::uniform_real_distribution<float> jitter(-1.0f, 1.0f);
+    physics.addVelocity(d.body, push * 0.6f + glm::vec3(jitter(rng_), 1.0f + 0.5f * jitter(rng_), jitter(rng_)));
+
+    makeVoxelVao(d.vao, d.vbo);
+    const std::vector<float> mesh = meshVoxels(p, d.voxels);
     glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(mesh.size() * sizeof(float)), mesh.data(), GL_DYNAMIC_DRAW);
-    vertexCounts_[p] = GLsizei(mesh.size() / kVertexFloats);
+    d.vertexCount = GLsizei(mesh.size() / kVertexFloats);
+    debris_.push_back(std::move(d));
+}
+
+void Zombie::removeDebris(Physics& physics, size_t index) {
+    const Debris& d = debris_[index];
+    physics.remove(d.body);
+    glDeleteBuffers(1, &d.vbo);
+    glDeleteVertexArrays(1, &d.vao);
+    debris_.erase(debris_.begin() + std::ptrdiff_t(index));
 }
 
 void Zombie::setLayerVisible(Layer layer, bool visible) {
     if (layer == Empty || layerVisible_[layer] == visible) return;
     layerVisible_[layer] = visible;
     for (int p = 0; p < PartCount; ++p) rebuildMesh(p);
+    for (Debris& d : debris_) {
+        const std::vector<float> mesh = meshVoxels(d.part, d.voxels);
+        glBindBuffer(GL_ARRAY_BUFFER, d.vbo);
+        glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(mesh.size() * sizeof(float)), mesh.data(), GL_DYNAMIC_DRAW);
+        d.vertexCount = GLsizei(mesh.size() / kVertexFloats);
+    }
 }
 
 bool Zombie::exportDefaultSkin(const std::string& path) {
@@ -433,7 +581,17 @@ glm::mat4 Zombie::poseWorld(Part part, float time) const {
 }
 
 bool Zombie::legsGone() const {
-    return !attached_[LegL] || !attached_[LegR] || (health_[ZoneLegL].hp <= 0.0f && health_[ZoneLegR].hp <= 0.0f);
+    // A leg is no use without its foot end (shot off as debris leaves a stump), or once it has come off entirely.
+    auto footGone = [&](int p) {
+        const glm::ivec3 dims = voxelDims(p);
+        for (int z = 0; z < dims.z; ++z)
+            for (int y = 0; y < 3; ++y)
+                for (int x = 0; x < dims.x; ++x)
+                    if (voxels_[p][voxelIndex({x, y, z}, dims)] != Empty) return false;
+        return true;
+    };
+    return !attached_[LegL] || !attached_[LegR] || footGone(LegL) || footGone(LegR) ||
+           (health_[ZoneLegL].hp <= 0.0f && health_[ZoneLegR].hp <= 0.0f);
 }
 
 void Zombie::stopRagdoll(Physics& physics) {
@@ -452,6 +610,8 @@ void Zombie::stopRagdoll(Physics& physics) {
 }
 
 void Zombie::reset(Physics& physics, float time) {
+    while (!debris_.empty()) removeDebris(physics, debris_.size() - 1);
+    resetCollisionGroups();
     for (JPH::Constraint*& joint : joints_) { // joints go before the bodies they hold
         if (joint) physics.removeJoint(joint);
         joint = nullptr;
@@ -530,6 +690,7 @@ bool Zombie::hitVoxel(int p, glm::ivec3 v, float& energy, HitTally& tally, bool 
         if (!fragment) tally.broken.push_back({glm::vec3(tally.toWorld * glm::vec4(glm::vec3(cell) + 0.5f, 1.0f)), Layer(vox[i])});
         vox[i] = Empty;
         ++tally.destroyed;
+        ++tally.holeVoxels[zoneOf(p, cell)];
     };
 
     const size_t i = voxelIndex(v, dims);
@@ -546,6 +707,10 @@ bool Zombie::hitVoxel(int p, glm::ivec3 v, float& energy, HitTally& tally, bool 
     }
 
     tally.energy[p] += deposit;
+    if (!fragment) {
+        tally.hitRowSum[p] += float(v.y);
+        ++tally.hitCount[p];
+    }
     const Zone zone = zoneOf(p, v);
     tally.damage[zone] += deposit / kJoulesPerHp * st.hpWeight;
     if (layer == Organ) tally.bleed[zone] += kOrganBleed;
@@ -596,14 +761,17 @@ bool Zombie::boneSevered(int p) const {
     if (p == Head || p == Torso) return false;
     const glm::ivec3 dims = voxelDims(p);
     for (int y = 1; y < dims.y - 1; ++y) {
-        bool hadBone = false, hasBone = false;
+        bool hadBone = false, hasBone = false, hasAny = false; // hanging on by flesh: no bone left in a row that remains
         for (int z = 0; z < dims.z; ++z)
-            for (int x = 0; x < dims.x; ++x)
+            for (int x = 0; x < dims.x; ++x) {
+                const uint8_t now = voxels_[p][voxelIndex({x, y, z}, dims)];
+                hasAny |= now != Empty;
                 if (layerAt(p, {x, y, z}, dims) == Bone) {
                     hadBone = true;
-                    hasBone |= voxels_[p][voxelIndex({x, y, z}, dims)] == Bone;
+                    hasBone |= now == Bone;
                 }
-        if (hadBone && !hasBone) return true;
+            }
+        if (hadBone && hasAny && !hasBone) return true;
     }
     return false;
 }
@@ -615,7 +783,8 @@ void Zombie::detach(Physics& physics, int p, const glm::vec3& push) {
         physics.removeJoint(joints_[p]);
         joints_[p] = nullptr;
     }
-    physics.setCollisionGroup(bodies_[p], nullptr, 0, 0); // a loose limb collides with the body again
+    collisionGroups_->EnableCollision(Torso, uint32_t(p)); // a loose limb collides with the body again
+    if (p == LegL || p == LegR) collisionGroups_->EnableCollision(LegL, LegR);
     std::uniform_real_distribution<float> spin(-6.0f, 6.0f);
     physics.makeDynamic(bodies_[p], push + glm::vec3(0, 1.5f, 0), {spin(rng_), spin(rng_), spin(rng_)});
     if (p != Head && p != Torso) {
@@ -755,9 +924,36 @@ Zombie::Impact Zombie::impact(Physics& physics, const glm::vec3& a, const glm::v
         }
         if (energy <= 0.0f) break;
     }
+    const glm::vec3 push = glm::normalize(b - a) * 3.0f;
+    // Traumatic amputation: a round that dumps enough energy into a limb cuts it through where it passed. The rows
+    // around the wound go entirely; the piece below then breaks off as debris and the stump stays on.
+    std::array<bool, PartCount> cutThrough{};
+    for (int p = ArmL; p < PartCount; ++p) {
+        if (!attached_[p] || tally.energy[p] < kAmputationEnergy || tally.hitCount[p] == 0) continue;
+        cutThrough[p] = true;
+        const glm::ivec3 dims = voxelDims(p);
+        const glm::mat4 gridToWorld = physics.transform(bodies_[p]) * glm::scale(glm::mat4(1.0f), glm::vec3(kVox)) *
+                                      glm::translate(glm::mat4(1.0f), -glm::vec3(dims) * 0.5f);
+        const int row = int(std::round(tally.hitRowSum[p] / float(tally.hitCount[p])));
+        for (int y = std::max(0, row - 1); y <= std::min(dims.y - 1, row + 1); ++y)
+            for (int z = 0; z < dims.z; ++z)
+                for (int x = 0; x < dims.x; ++x) {
+                    uint8_t& cell = voxels_[p][voxelIndex({x, y, z}, dims)];
+                    if (cell == Empty) continue;
+                    tally.broken.push_back({glm::vec3(gridToWorld * glm::vec4(glm::vec3(x, y, z) + 0.5f, 1.0f)), Layer(cell)});
+                    cell = Empty;
+                    ++tally.destroyed;
+                }
+        dirty[p] = true;
+    }
+    std::array<bool, PartCount> anchorLost{};
     for (int p = 0; p < PartCount; ++p)
-        if (dirty[p]) rebuildMesh(p);
+        if (dirty[p]) {
+            splitIslands(physics, p, tally, push, anchorLost[p]);
+            rebuildMesh(p);
+        }
     out.voxelsDestroyed = tally.destroyed;
+    out.debris = tally.debris;
     out.fragments = tally.fragments;
     out.broken = std::move(tally.broken);
     if (!out.hit || dead_) return out;
@@ -769,15 +965,25 @@ Zombie::Impact Zombie::impact(Physics& physics, const glm::vec3& a, const glm::v
         if (lost(z)) continue;
         Health& h = health_[z];
         h.bleedInternal = std::min(kMaxBleed, h.bleedInternal + tally.bleed[z]);
-        if (tally.skinBroken[z]) h.bleedExternal = std::min(kMaxBleed, h.bleedExternal + kWoundBleed);
+        if (!tally.skinBroken[z]) continue;
+        // Holes in the head and torso bleed by how much was blown out; limb wounds bleed a flat amount.
+        const bool body = z == ZoneHead || z == ZoneThorax || z == ZoneStomach;
+        const float wound = kWoundBleed + (body ? kHoleBleedPerVoxel * float(tally.holeVoxels[z]) : 0.0f);
+        h.bleedExternal = std::min(kMaxBleed, h.bleedExternal + wound);
     }
     for (int z = 0; z < ZoneCount; ++z)
         if (tally.damage[z] > 0.0f && !lost(z)) takeDamage(physics, Zone(z), tally.damage[z], false);
-    const glm::vec3 push = glm::normalize(b - a) * 3.0f;
+    if (anchorLost[Head] && !dead_) { // neck shot through: off it comes
+        detach(physics, Head, push);
+        die(physics);
+    }
     for (int p = ArmL; p < PartCount && !dead_; ++p)
-        if (attached_[p] && dirty[p] && (boneSevered(p) || tally.energy[p] >= kAmputationEnergy)) {
+        // A limb just cut through keeps its stump (its bone near the cut is gone, but that is the cut itself).
+        if (attached_[p] && dirty[p] && (anchorLost[p] || (!cutThrough[p] && boneSevered(p)))) {
             detach(physics, p, push);
             if (p == LegL || p == LegR) ragdoll(physics, push * 0.2f); // nothing to stand on: the body falls
+        } else if (cutThrough[p] && attached_[p]) { // cut through but the stump stayed on: it bleeds like a lost limb
+            health_[ZoneThorax].bleedExternal = std::min(kMaxBleed, health_[ZoneThorax].bleedExternal + kStumpBleed);
         }
     return out;
 }
@@ -791,6 +997,11 @@ void Zombie::draw(const Shader& shader, const Physics& physics) const {
         shader.set("uModel", physics.transform(bodies_[p]));
         glBindVertexArray(vaos_[p]);
         glDrawArrays(GL_TRIANGLES, 0, vertexCounts_[p]);
+    }
+    for (const Debris& d : debris_) { // meshed in part space; the body sits at the chunk's centre
+        shader.set("uModel", physics.transform(d.body) * glm::translate(glm::mat4(1.0f), -d.offset));
+        glBindVertexArray(d.vao);
+        glDrawArrays(GL_TRIANGLES, 0, d.vertexCount);
     }
     glBindVertexArray(0);
     shader.set("uEmissive", 0.0f);

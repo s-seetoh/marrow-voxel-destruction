@@ -36,7 +36,7 @@ struct Projectile {
 struct ShotLog {
     int caliber = -1;
     float energyIn = 0.0f, energyOut = 0.0f;
-    int voxelsDestroyed = 0, fragments = 0;
+    int voxelsDestroyed = 0, fragments = 0, debris = 0;
 };
 
 Projectile fireRound(int caliber, const glm::vec3& origin, const glm::vec3& dir);

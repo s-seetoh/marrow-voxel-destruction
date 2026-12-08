@@ -172,11 +172,12 @@ int run(int argc, char** argv) {
                         std::erase_if(shot, [](const Projectile& r) { return !r.alive; });
                     }
                     const Zombie::Zone zone = part == Zombie::Head ? Zombie::ZoneHead : part == Zombie::Torso ? Zombie::ZoneThorax : part == Zombie::ArmL ? Zombie::ZoneArmL : Zombie::ZoneLegL;
+                    const float thoraxBleed = zombie->health(Zombie::ZoneThorax).bleedInternal + zombie->health(Zombie::ZoneThorax).bleedExternal;
                     const Zombie::Health& h = zombie->health(zone);
-                    std::printf("%-6s %-10s %6.0f J in  %5.0f J out  %4d voxels  %d frags  %-12s  %3.0f/%3.0f HP  bleed %.1f/s%s%s\n",
+                    std::printf("%-6s %-10s %6.0f J in  %5.0f J out  %4d voxels  %d frags  %d debris  %-12s  %3.0f/%3.0f HP  bleed %.1f/s  thorax bleed %.1f/s%s%s\n",
                                 part == Zombie::Head ? "head" : part == Zombie::Torso ? "torso" : part == Zombie::ArmL ? "arm" : "leg", kCalibers[cal].name, log.energyIn,
-                                log.energyOut, log.voxelsDestroyed, log.fragments, log.energyOut > 0 ? "exits" : "stops inside", h.hp, h.maxHp,
-                                h.bleedInternal + h.bleedExternal, zombie->dead() ? "  DEAD" : "",
+                                log.energyOut, log.voxelsDestroyed, log.fragments, log.debris, log.energyOut > 0 ? "exits" : "stops inside", h.hp, h.maxHp,
+                                h.bleedInternal + h.bleedExternal, thoraxBleed, zombie->dead() ? "  DEAD" : "",
                                 part != Zombie::Head && part != Zombie::Torso && !zombie->attached(part) ? "  OFF" : "");
                 }
             // Spillover: a second round into a blacked-out leg spreads its damage over every part with health left.
@@ -204,7 +205,7 @@ int run(int argc, char** argv) {
                 }
                 return log;
             };
-            shootAt(3, zombie->partCenter(Zombie::LegL, physics)); // .50 tears the leg off
+            shootAt(3, zombie->partCenter(Zombie::LegL, physics) + glm::vec3(0, 0.34f, 0)); // .50 at the hip: the whole leg comes off
             for (int i = 0; i < 3; ++i) physics.step(kStep);       // it is loose now, but still roughly upright
             auto total = [&] {
                 float hp = 0.0f;
@@ -212,10 +213,28 @@ int run(int argc, char** argv) {
                 return hp;
             };
             const float before = total();
-            // 7.62 into the severed leg, 25 cm above the .50's wound so it hits fresh tissue
-            const ShotLog legShot = shootAt(2, zombie->partCenter(Zombie::LegL, physics) + glm::vec3(0, 0.25f, 0));
+            std::printf("after the .50 at the hip: left leg attached=%d, dead=%d\n", int(zombie->attached(Zombie::LegL)), int(zombie->dead()));
+            // 7.62 into the severed leg, well below the .50's wound so it hits fresh tissue
+            const ShotLog legShot = shootAt(2, zombie->partCenter(Zombie::LegL, physics) - glm::vec3(0, 0.1f, 0));
             std::printf("7.62 into the severed leg (attached=%d, %d voxels destroyed): total health %.0f -> %.0f\n",
                         int(zombie->attached(Zombie::LegL)), legShot.voxelsDestroyed, before, total());
+
+            // Debris: hits near an edge, or close together, cut pieces free.
+            for (auto [label, part, cal, offset, shots] :
+                 {std::tuple{"50 grazing the head", Zombie::Head, 3, glm::vec3(0.2f, 0.05f, 0), 1},
+                  std::tuple{"50 grazing a torso corner", Zombie::Torso, 3, glm::vec3(0.21f, 0.3f, 0), 1},
+                  std::tuple{"50 through the left arm", Zombie::ArmL, 3, glm::vec3(0.0f), 1},
+                  std::tuple{"50 through the right leg", Zombie::LegR, 3, glm::vec3(0.0f), 1}}) {
+                zombie->reset(physics, 0.0f);
+                int debris = 0, destroyed = 0;
+                for (int s = 0; s < shots; ++s) {
+                    const ShotLog log = shootAt(cal, zombie->partCenter(part, physics) + offset * (s == 0 ? 1.0f : -1.0f));
+                    debris += log.debris;
+                    destroyed += log.voxelsDestroyed;
+                }
+                std::printf("%-30s %4d voxels destroyed, %d debris chunks, limb attached=%d\n", label, destroyed, debris,
+                            int(part == Zombie::Head || part == Zombie::Torso || zombie->attached(part)));
+            }
 
             // Bleeding out: one 7.62 through the thorax, then nothing but bleeding until it dies.
             zombie->reset(physics, 0.0f);
@@ -369,8 +388,8 @@ int run(int argc, char** argv) {
                         ImGui::TextDisabled("No hits yet");
                     } else {
                         ImGui::Text("%s: %.0f J in, %.0f J out", kCalibers[shotLog.caliber].name, shotLog.energyIn, shotLog.energyOut);
-                        ImGui::Text("%s, %d voxels destroyed, %d fragments", shotLog.energyOut > 0.0f ? "Went through" : "Stopped inside",
-                                    shotLog.voxelsDestroyed, shotLog.fragments);
+                        ImGui::Text("%s, %d voxels destroyed", shotLog.energyOut > 0.0f ? "Went through" : "Stopped inside", shotLog.voxelsDestroyed);
+                        ImGui::Text("%d fragments, %d debris chunks", shotLog.fragments, shotLog.debris);
                     }
                     ImGui::EndTabItem();
                 }
