@@ -1,94 +1,240 @@
+<div align="center">
+
 # Marrow
 
-Layered voxel body destruction on top of a physically based OpenGL 4.6 renderer, in modern C++. Every body part is built from skin, muscle and bone voxels and tracks its own health. Bullets of different calibers deal damage based on their real-world energy. The lighting (shadows, PBR, sky) is the foundation everything else sits on.
+**Layered voxel body destruction on a physically based OpenGL 4.6 renderer, written in modern C++.**
 
-![A voxel zombie falling after a .50 BMG tears off its leg, blood spattering the floor](docs/zombie.png)
+[![Build](https://github.com/s-seetoh/marrow-voxel-destruction/actions/workflows/build.yml/badge.svg)](https://github.com/s-seetoh/marrow-voxel-destruction/actions/workflows/build.yml)
+![C++20](https://img.shields.io/badge/C%2B%2B-20-00599C?logo=cplusplus&logoColor=white)
+![OpenGL 4.6](https://img.shields.io/badge/OpenGL-4.6-5586A4?logo=opengl&logoColor=white)
+![CMake](https://img.shields.io/badge/CMake-3.24%2B-064F8C?logo=cmake&logoColor=white)
+![Platform](https://img.shields.io/badge/platform-Windows-0078D6)
 
-## Features
+<img src="docs/demo-destruction.gif" alt="A voxel zombie walks in, takes a 7.62 to the stomach, loses its lower leg to a .50 BMG, falls and crawls toward the camera" width="800">
 
-### Lighting and rendering (the base)
+</div>
 
-- [x] Fly camera, gamma correction, FXAA
-- [x] glTF 2.0 model loading (`.gltf` / `.glb`): node hierarchy, base-colour and metallic-roughness textures and factors, sRGB colour / linear data textures, bounds-checked against malformed files
-- [x] Shadow mapping: directional sun with a 2048² depth map, slope-scaled bias and 3×3 hardware PCF for soft edges
-- [x] PBR: Cook-Torrance BRDF (GGX, Smith, Schlick Fresnel), glTF metallic-roughness factors and textures, ACES tone mapping
-- [x] Procedural sky with a sun disc. The sky (without the sun, which is the shadow-casting light) is baked into the environment for image-based lighting
-- [x] Image-based lighting (split-sum): the environment is baked into a cubemap, then on the GPU into a diffuse irradiance map, a GGX-prefiltered specular map with one roughness per mip, and the environment BRDF lookup table. Load any equirectangular `.hdr` with `--env`, or use the built-in procedural sky
-- [x] Deferred shading: a geometry pass writes albedo/metallic, normal/roughness, emission and depth into a G-buffer; one fullscreen lighting pass rebuilds each position from depth and lights it with the shadowed sun, image-based lighting and up to 64 point lights (windowed inverse-square falloff). The muzzle flash, sparks, every round in flight and the zombie's eye are point lights, so gunfire lights up the scene
-- [x] HDR and bloom: the lighting pass renders into a 16-bit float target, which runs through a bloom mip chain (13-tap downsample with a Karis average on the first pass, tent-filter upsample; Jimenez, SIGGRAPH 2014). The composite pass mixes in the bloom, applies exposure, ACES tone mapping and gamma, then FXAA smooths edges (the G-buffer rules out MSAA)
+Marrow simulates gunshot damage through a voxel body built in layers: skin, muscle, a skeleton modelled bone by bone, and the organs it protects. Each round carries its caliber's real-world muzzle energy and spends it voxel by voxel, so a 9mm often stops inside the body while a .50 BMG goes straight through and can take a limb with it. Damage feeds a per-zone health model with fractures, internal bleeding, dismemberment, ragdoll physics and crawling. Underneath runs a deferred PBR renderer with shadows, image-based lighting, HDR bloom and dynamic point lights.
 
-### Body destruction
+## Contents
 
-- [x] Blocky zombie whose parts are kinematic [Jolt Physics](https://github.com/jrouwe/JoltPhysics) bodies. It shambles toward the camera with swinging legs and reaching arms, turning to face you and stopping about a metre away; one blacked-out leg makes it limp and drag that leg
-- [x] Original procedurally generated pixel-art skin with an emissive glow mask, replaceable with your own PNG
-- [x] Voxel body: each skin pixel becomes 2×2 voxels. Under a skin shell and muscle sits a skeleton modelled bone by bone (skull with eye sockets, teeth and jaw; segmented spine; collarbones, shoulder blades, sternum, separate ribs and pelvis; upper arm and thigh bones, elbows and knees with kneecaps, paired forearm and shin bones, wrists, ankles, fingers and toes) around the organs (brain, an eyeball, heart and lungs, gut). Only exposed faces are meshed; cut faces show the layer underneath
-- [x] Per-voxel destruction: rounds walk voxel by voxel through every part they cross and carve holes, exposing muscle, bone and organs with their own materials
-- [x] Blacked-out parts: a limb or the stomach at zero health is blacked out. Blacked-out arms hang limp. Half of any damage a blacked-out part can't absorb, from hits or bleeding, spreads evenly over every part that still has health. A limb comes off whole when its bone is shot through or its joint end (shoulder, hip, neck) is destroyed, then tumbles away as a physics body. A limb that has come off can still be shot apart, but no longer hurts the zombie
-- [x] Ragdoll and crawling: losing a leg, or both legs blacked out, makes the zombie fall; dying makes it slump. Its parts become dynamic Jolt bodies held together by swing-twist joints at the neck, shoulders and hips, each limited to an anatomical range around a rest pose of limbs hanging down and head upright (neck 35/25 degrees swing and 50 twist, shoulders 100/70 and 60, hips 70/30 and 20), with collisions between jointed neighbours filtered out. A fallen zombie that is still alive settles for 1.5 s, blends back to animation lying face down, and crawls toward you, pulling with its arms, with or without legs: each arm adds speed, a blacked-out arm only weakly, and with both arms gone it can only lie there
-- [x] Debris: after every hit each part is flood-filled into connected pieces. The piece still joined at the neck, shoulder or hip stays; every other piece of 4+ voxels breaks off as its own physics body, meshed with the same skin and layer looks, and smaller bits spray as particles. A round that dumps 2500 J into a limb (in practice a .50 BMG) cuts it through at the wound, so the lower arm or leg flies off as debris and the stump stays on
-- [x] Layer materials: each layer has its own resistance (energy a round spends to pass through) and durability (damage it takes before breaking). Bone is the strongest and shields the vital organs inside it: the brain in the head, the heart and lungs in the thorax
-- [x] Fractures and bleeding: a round that dumps enough energy into bone shatters it, throwing bone and bullet fragments onward that tear through muscle and organs and cause internal bleeding, even when the round itself stops. Open wounds bleed externally: holes in the head and torso by how much was blown out (a 7.62 through the chest about 1.2 HP/s, a .50 several times that), limb wounds a flat 0.4 HP/s, and every limb shot or cut off leaves a stump bleeding 3 HP/s. Bleeding drains health over time
-- [x] Per-zone health (head, thorax, stomach, both arms, both legs) with damage weighted by the layer hit: organs count most, then bone, muscle and skin. The head and thorax are vital: if either reaches zero, from a hit or from bleeding out, the zombie dies
-- [x] Ballistics with four calibers: 9×19mm, 5.56×45mm, 7.62×39mm and .50 BMG. Each round carries energy based on real-world muzzle energy and spends it in every voxel it passes through, so the caliber decides how deep it goes, how wide the wound is and whether it exits. A 9mm usually stays inside the skull; a .50 BMG punches straight through (`--ballistics-report` prints the numbers)
+- [Demos](#demos)
+- [Highlights](#highlights)
+- [How it works](#how-it-works)
+  - [Rendering pipeline](#rendering-pipeline)
+  - [The body](#the-body)
+  - [Ballistics](#ballistics)
+  - [Health and damage](#health-and-damage)
+- [Getting started](#getting-started)
+- [Controls](#controls)
+- [Debug tools](#debug-tools)
+- [Project structure](#project-structure)
+- [Built with](#built-with)
+- [References](#references)
+- [Acknowledgements](#acknowledgements)
 
-### Weapons and effects
+## Demos
 
-- [x] Crosshair at the centre of the screen; rounds leave a muzzle just below-right of the eye, zeroed to cross the crosshair at 7 m
-- [x] Real projectiles: each round flies at its caliber's real muzzle velocity with gravity drop instead of hitting instantly, and is drawn as a glowing tracer
-- [x] Particle effects: muzzle flash and sparks at the gun, blood that sprays from entry and exit wounds and splatters on the floor, bone chips that bounce, and dust and sparks where rounds hit the floor. Particles are small voxel cubes, simulated on the CPU and drawn in one instanced call through the PBR shader, so they are lit and shadowed like everything else
-### Debug tools
+<table>
+<tr>
+<td width="33%"><img src="docs/demo-slowmo.gif" alt="Slow-motion tracers, then a .50 BMG tearing an arm away in a spray of blood"></td>
+<td width="33%"><img src="docs/demo-layers.gif" alt="The camera circles the zombie while skin, muscle and organs are stripped away to the skeleton"></td>
+<td width="33%"><img src="docs/demo-lighting.gif" alt="At dusk, muzzle flashes and tracers light the floor and the zombie"></td>
+</tr>
+<tr>
+<td>Rounds at 1% speed, then the impacts at 8%: a .50 BMG takes the arm and carries on into the chest.</td>
+<td>The same body with skin, muscle and organs stripped away in turn, down to the skeleton.</td>
+<td>At dusk, each muzzle flash and tracer is a point light on the floor and the zombie.</td>
+</tr>
+</table>
 
-- [x] [Dear ImGui](https://github.com/ocornut/imgui) debug panel that scales with the window, with one tab per tool. **Lighting**: sun angle/height/colour/intensity, sky light, exposure, bloom, FXAA and point lights, shadow toggle and bias, floor and model materials. **Ballistics**: caliber, time scale, last hit (energy, voxels, fragments, debris chunks), particle count. **Zombie**: walk toward camera on/off, show or hide each layer (strip skin and muscle to see the skeleton and organs), reassemble. A health overlay in the top-right corner shows each zone's health, bleed rate, and blacked-out or lost parts, and whether the zombie is down, dead or bled out
-- [x] Ballistics tab: caliber picker, time scale for slow motion, and what the last round did (energy in/out, voxels destroyed)
+## Highlights
+### Destruction
 
-## Build
+- Voxel body (2×2 voxels per skin pixel) with skin, muscle, an anatomical skeleton and organs; cut faces show the layer underneath
+- Projectiles at real muzzle velocity with gravity drop, walking the voxel grid and losing energy per layer
+- Bone fractures that throw fragments onward, causing internal bleeding even when the round stops
+- Per-zone health with blacked-out parts, damage spill-over and bleed-out
+- Dismemberment, debris chunks as physics bodies, and swing-twist ragdolls with anatomical joint limits
+- A zombie that walks, limps on a blacked-out leg, and crawls on its arms after it falls
 
-Requirements: CMake 3.24+, a C++20 compiler (Visual Studio 2022 on Windows), and a GPU with OpenGL 4.6. Dependencies (GLFW, GLM, GLEW, tinygltf, Jolt Physics, Dear ImGui) are fetched automatically.
+### Rendering
+
+- Deferred shading with up to 64 dynamic point lights (muzzle flash, sparks, tracers, glowing eye)
+- Cook-Torrance PBR with image-based lighting (split-sum: irradiance, prefiltered specular, BRDF LUT)
+- Shadow mapping with slope-scaled bias and 3×3 PCF
+- HDR pipeline with physically based bloom, exposure, ACES tone mapping and FXAA
+- Procedural sky or any equirectangular `.hdr` environment
+- Instanced voxel particles (blood, bone chips, sparks, dust) lit like the rest of the scene
+- glTF 2.0 loading, validated against malformed files
+
+## How it works
+
+### Rendering pipeline
+
+```mermaid
+flowchart LR
+    S[Shadow pass<br/>sun depth map] --> G[Geometry pass<br/>G-buffer]
+    G --> L[Lighting pass<br/>sun + shadows, IBL,<br/>point lights]
+    I[IBL bake at startup<br/>irradiance, prefilter, BRDF LUT] --> L
+    L --> B[Bloom<br/>13-tap down, tent up]
+    B --> C[Composite<br/>exposure, ACES, gamma]
+    C --> F[FXAA] --> U[Debug UI]
+```
+
+| Pass | What it does |
+|---|---|
+| Shadow | Renders scene depth from the sun into a 2048² map |
+| Geometry | Writes albedo/metallic, normal/roughness, emission and depth into a 16-bit G-buffer |
+| Lighting | One fullscreen pass rebuilds positions from depth and applies the sun, image-based lighting and point lights |
+| Bloom | Six-level mip chain with a Karis-weighted first downsample to suppress fireflies |
+| Composite | Mixes in bloom, applies exposure and ACES tone mapping, gamma-corrects |
+| FXAA | Edge anti-aliasing, since a G-buffer rules out MSAA |
+
+The environment is baked once at startup: the sky (or an HDR photo) is rendered into a cubemap, then convolved on the GPU into a diffuse irradiance map, a GGX-prefiltered specular map with one roughness per mip, and the split-sum BRDF lookup table.
+
+### The body
+
+Each body part is a voxel grid filled with four materials, plus a skeleton shaped bone by bone: a skull with eye sockets, teeth and jaw, a segmented spine, ribs, sternum, collarbones, shoulder blades and pelvis, and limb bones down to the fingers and toes. Only exposed voxel faces are meshed, and a part is re-meshed when a round changes it.
+
+| Layer | Min. energy loss per voxel | Drag | Durability | Damage weight |
+|---|---|---|---|---|
+| Skin | 20 J | 3% | 30 J | ×0.5 |
+| Muscle | 40 J | 6% | 60 J | ×1.0 |
+| Bone | 150 J | 15% | 400 J | ×1.5 |
+| Organ | 25 J | 4% | 40 J | ×3.0 |
+
+A round loses `max(min loss, energy × drag)` in every voxel it passes, so fast, heavy rounds dump more energy per voxel. That energy also blows out a wound cavity whose size grows with the energy deposited. After each hit every part is flood-filled into connected pieces: the piece still joined at the neck, shoulder or hip stays, larger loose pieces fly off as their own physics bodies, and small bits spray as particles.
+
+### Ballistics
+
+| Caliber | Muzzle velocity | Muzzle energy | Typical result |
+|---|---|---|---|
+| 9×19mm | 360 m/s | 500 J | Often stops inside the body; a headshot is not always instantly fatal |
+| 5.56×45mm | 940 m/s | 1,750 J | Passes through; blacks out limbs |
+| 7.62×39mm | 715 m/s | 2,100 J | Passes through with more energy and a wider wound |
+| .50 BMG | 890 m/s | 18,000 J | Cuts limbs through at the wound; hundreds of voxels per hit |
+
+Figures are typical published values for common loads. Rounds leave a muzzle offset below and right of the eye, zeroed at 7 m, and are drawn as tracers. Run `marrow --ballistics-report` to fire every caliber into each body region and print energy in and out, voxels destroyed, fragments, debris, remaining health and bleed rates, along with checks for dismemberment, crawling and bleed-out.
+
+### Health and damage
+
+| Zone | Health | At zero |
+|---|---|---|
+| Head | 80 | Death |
+| Thorax | 100 | Death |
+| Stomach | 80 | Blacked out |
+| Each arm | 55 | Blacked out; hangs limp, crawls weakly |
+| Each leg | 70 | Blacked out; limps, falls if both are out |
+
+Damage to a zone is the energy deposited in it, weighted by the layer it hit. Once a part is blacked out, half of whatever it can't absorb spreads evenly over every part that still has health.
+
+Organ hits, bone fragments, open wounds and stumps all bleed, with head and torso wounds bleeding more the bigger the hole. Bleeding the head or thorax to zero kills.
+
+A limb comes off when its bone is shot through or its joint end is destroyed. A round that deposits 2,500 J in a limb cuts it through at the wound instead, leaving a stump. Losing a leg, or both legs blacking out, drops the zombie as a ragdoll; once it settles, it crawls toward the player on whatever arms it has left.
+
+## Getting started
+
+### Prerequisites
+
+- CMake 3.24 or newer
+- A C++20 compiler (developed with Visual Studio 2022)
+- A GPU and driver supporting OpenGL 4.6
+
+All other dependencies are fetched automatically by CMake.
+
+### Build
 
 ```sh
+git clone https://github.com/s-seetoh/marrow-voxel-destruction.git
+cd marrow-voxel-destruction
 cmake -S . -B build
 cmake --build build --config Release
-./build/Release/marrow                          # zombie demo
-./build/Release/marrow path/to/model.glb        # view any glTF 2.0 model instead
-./build/Release/marrow --screenshot out.png     # render to a PNG and exit
-./build/Release/marrow --env studio.hdr       # light the scene with an equirectangular HDR environment
 ```
 
-### Custom skins
+### Run
 
 ```sh
-./build/Release/marrow --export-skin my-skin.png   # write the built-in skin as a 48x68 template
-./build/Release/marrow --skin my-skin.png          # use your edited version
+./build/Release/marrow
 ```
 
-Each body part has one horizontal strip in the template, with its faces left to right: front, back, left, right, top, bottom. Fully transparent pixels glow.
+| Option | Description |
+|---|---|
+| `path/to/model.glb` | View a glTF 2.0 model (`.gltf` / `.glb`) instead of the zombie |
+| `--env file.hdr` | Light the scene with an equirectangular HDR environment |
+| `--skin file.png` | Use a custom 48×68 zombie skin |
+| `--export-skin file.png` | Write the built-in skin as a template to paint over, then exit |
+| `--screenshot file.png` | Render a scripted scene to a PNG and exit |
+| `--ballistics-report` | Print the ballistics and health test results, then exit |
+| `--demo name dir` | Record a scripted clip (`destruction`, `slowmo`, `layers`, `lighting`) as PNG frames in `dir`, then exit |
+
+Turn recorded frames into a GIF with `python tools/make_gif.py dir out.gif` (needs Pillow).
+
+In the skin template each body part has one horizontal strip, with its faces left to right: front, back, left, right, top, bottom. Fully transparent pixels glow.
 
 ## Controls
 
 | Input | Action |
 |---|---|
-| Left click | Fire the selected caliber at the crosshair |
-| 1 - 4 | Pick the caliber: 9×19mm, 5.56×45mm, 7.62×39mm, .50 BMG |
-| R | Reassemble the zombie and heal every voxel |
+| Left click | Fire at the crosshair |
+| 1 to 4 | Select caliber: 9×19mm, 5.56×45mm, 7.62×39mm, .50 BMG |
 | Right mouse (hold) | Look around |
 | W A S D | Move |
 | Q / E | Down / up |
+| R | Reassemble the zombie |
 | Esc | Quit |
 
-Clicks and keys over the debug panel go to the panel, not the scene.
+Clicks and key presses over the debug panel don't reach the scene.
 
-## Project layout
+## Debug tools
+
+A [Dear ImGui](https://github.com/ocornut/imgui) panel scales with the window and has one tab per tool:
+
+- Lighting: sun angle, height, colour and intensity; sky light; exposure, bloom, FXAA and point lights; shadows and bias; floor and model materials
+- Ballistics: caliber, slow-motion time scale, a breakdown of the last hit, particle count
+- Zombie: walk toggle, per-layer visibility (strip skin and muscle to see the skeleton and organs), reassemble
+
+A health overlay in the top-right corner shows each zone's health, bleed rate, blacked-out or lost parts, and whether the zombie is down, dead or bled out.
+
+## Project structure
 
 ```
-src/        C++ sources (main loop, camera, shaders, glTF model, physics wrapper, zombie, shadow map)
-shaders/    GLSL shaders
-assets/     Sample models
-docs/       README images
+src/
+  main.cpp          Window, main loop, debug UI, ballistics report, demo recording
+  Zombie.*          Voxel body, health, damage, debris, locomotion, ragdoll
+  Ballistics.*      Calibers and projectile flight
+  Particles.*       Instanced voxel particles and the lights they emit
+  Physics.*         Jolt wrapper: bodies, joints, collision groups
+  GBuffer.*         Deferred G-buffer
+  PostFx.*          HDR target, bloom, composite, FXAA
+  Ibl.*             Environment cubemap and IBL bakes
+  ShadowMap.*       Sun shadow map
+  Model.*           glTF 2.0 loader
+  Shader.*, Camera.h
+shaders/            GLSL: G-buffer, deferred lighting, IBL bakes, bloom, composite, FXAA, shadows
+assets/             Sample glTF model
+tools/make_gif.py   Builds the README GIFs from --demo frames
+docs/               README GIFs
 ```
 
-## Credits
+## Built with
 
-- [Cube](assets/models/Cube) sample model by Norbert Nopper, from the [Khronos glTF sample models](https://github.com/KhronosGroup/glTF-Sample-Models/tree/master/2.0/Cube).
-- [tinygltf](https://github.com/syoyo/tinygltf) for glTF parsing and image decoding.
-- [Jolt Physics](https://github.com/jrouwe/JoltPhysics) for rigid-body simulation.
-- [Dear ImGui](https://github.com/ocornut/imgui) for the debug panel.
+- [GLFW](https://www.glfw.org/): window and input
+- [GLEW](https://github.com/Perlmint/glew-cmake): OpenGL loading
+- [GLM](https://github.com/g-truc/glm): maths
+- [Jolt Physics](https://github.com/jrouwe/JoltPhysics): rigid bodies and constraints
+- [Dear ImGui](https://github.com/ocornut/imgui): debug UI
+- [tinygltf](https://github.com/syoyo/tinygltf): glTF parsing and image decoding (stb_image)
+
+## References
+
+- B. Karis, *Real Shading in Unreal Engine 4*, SIGGRAPH 2013: split-sum IBL, GGX importance sampling, light falloff
+- J. Jimenez, *Next Generation Post Processing in Call of Duty: Advanced Warfare*, SIGGRAPH 2014: bloom
+- T. Lottes, *FXAA*, NVIDIA, 2009
+- J. Amanatides and A. Woo, *A Fast Voxel Traversal Algorithm for Ray Tracing*, Eurographics 1987
+- K. Narkowicz, *ACES Filmic Tone Mapping Curve*, 2016
+
+## Acknowledgements
+
+- [Cube](assets/models/Cube) sample model by Norbert Nopper, from the [Khronos glTF sample models](https://github.com/KhronosGroup/glTF-Sample-Models/tree/master/2.0/Cube)
+- The zombie and its skin are original and generated procedurally in code
