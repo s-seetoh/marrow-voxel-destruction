@@ -38,19 +38,23 @@ Marrow simulates gunshot damage through a voxel body built in layers: skin, musc
 
 ## Demos
 
-<table>
-<tr>
-<td width="33%"><img src="docs/demo-slowmo.gif" alt="Slow-motion tracers, then a .50 BMG tearing an arm away in a spray of blood"></td>
-<td width="33%"><img src="docs/demo-layers.gif" alt="The camera circles the zombie while skin, muscle and organs are stripped away to the skeleton"></td>
-<td width="33%"><img src="docs/demo-lighting.gif" alt="At dusk, muzzle flashes and tracers light the floor and the zombie"></td>
-</tr>
-<tr>
-<td>Bullets with high enough caliber dismembers a limb.</td>
-<td>Different layers of the body such as the skin, muscle, organs and skeleton have different physics behavior.</td>
-<td>At dusk, each muzzle flash and tracer is a point light on the floor and the zombie.</td>
-</tr>
-</table>
+### Dismemberment in slow motion
 
+<p align="center"><img src="docs/demo-slowmo.gif" alt="Slow-motion tracers, then a .50 BMG tearing an arm away in a spray of blood" width="800"></p>
+
+Bullets with high enough caliber dismember a limb.
+
+### Body layers
+
+<p align="center"><img src="docs/demo-layers.gif" alt="The camera circles the zombie while skin, muscle and organs are stripped away to the skeleton" width="800"></p>
+
+Different layers of the body such as the skin, muscle, organs and skeleton have different physics behavior.
+
+### Dynamic lighting
+
+<p align="center"><img src="docs/demo-lighting.gif" alt="At dusk, muzzle flashes and tracers light the floor and the zombie" width="800"></p>
+
+At dusk, each muzzle flash and tracer is a point light on the floor and the zombie.
 ## Highlights
 ### Destruction
 

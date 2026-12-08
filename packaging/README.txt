@@ -34,6 +34,7 @@ Things to try
 4. In the Zombie tab untick Skin and Muscle to see the skeleton and organs.
 5. In the Lighting tab turn Sky light and Intensity down and fire: muzzle
    flashes and tracers light up the scene.
+
 The debug panel (top left) has sliders for lighting, slow motion and
 per-layer visibility; the overlay (top right) shows the zombie's health.
 
