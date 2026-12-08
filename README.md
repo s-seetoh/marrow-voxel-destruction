@@ -45,8 +45,8 @@ Marrow simulates gunshot damage through a voxel body built in layers: skin, musc
 <td width="33%"><img src="docs/demo-lighting.gif" alt="At dusk, muzzle flashes and tracers light the floor and the zombie"></td>
 </tr>
 <tr>
-<td>Rounds at 1% speed, then the impacts at 8%: a .50 BMG takes the arm and carries on into the chest.</td>
-<td>The same body with skin, muscle and organs stripped away in turn, down to the skeleton.</td>
+<td>Bullets with high enough caliber dismembers a limb.</td>
+<td>Different layers of the body such as the skin, muscle, organs and skeleton have different physics behavior.</td>
 <td>At dusk, each muzzle flash and tracer is a point light on the floor and the zombie.</td>
 </tr>
 </table>
