@@ -5,6 +5,7 @@
 #include <stb_image.h>
 #include <stb_image_write.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <stdexcept>
 #include <vector>
@@ -13,6 +14,8 @@ namespace {
 
 constexpr float kPx = 1.0f / 16.0f; // one skin pixel in world units; the character is 32 px tall
 constexpr int kAtlasW = 48, kAtlasH = 68;
+constexpr int kVoxPerPx = 2;               // voxels along each skin pixel edge
+constexpr float kVox = kPx / kVoxPerPx;      // one voxel in world units
 
 enum Face { Front, Back, Left, Right, Top, Bottom, FaceCount };
 
@@ -145,27 +148,40 @@ const FaceBasis kBasis[FaceCount] = {
     {{0, -1, 0}, {1, 0, 0}, {0, 0, 1}, 1, 0, 2},  // Bottom
 };
 
-// 36 vertices per part (pos, normal, uv), boxes centred on the origin.
-std::vector<float> buildMesh() {
-    std::vector<float> v;
-    for (int p = 0; p < Zombie::PartCount; ++p) {
-        const PartDef& def = kParts[p];
-        const glm::vec3 half = glm::vec3(def.size) * kPx * 0.5f;
-        for (int f = 0; f < FaceCount; ++f) {
-            const FaceBasis& b = kBasis[f];
-            const glm::ivec2 fs = faceSize(Face(f), def.size);
-            const float u0 = float(faceOffset(Face(f), def.size)), v0 = float(def.atlasRow);
-            const glm::vec3 c = b.n * half[b.nAxis], r = b.r * half[b.rAxis], u = b.u * half[b.uAxis];
-            // Corners as (pos, pixel-space uv): TL, BL, BR, TR. Counter-clockwise from outside.
-            const glm::vec3 pos[4] = {c - r + u, c - r - u, c + r - u, c + r + u};
-            const glm::vec2 uv[4] = {{u0, v0}, {u0, v0 + fs.y}, {u0 + fs.x, v0 + fs.y}, {u0 + fs.x, v0}};
-            for (int i : {0, 1, 2, 0, 2, 3})
-                v.insert(v.end(), {pos[i].x, pos[i].y, pos[i].z, b.n.x, b.n.y, b.n.z, uv[i].x / kAtlasW, uv[i].y / kAtlasH});
-        }
+// ---- Voxels ----------------------------------------------------------------------------------
+
+glm::ivec3 voxelDims(int part) { return kParts[part].size * kVoxPerPx; }
+size_t voxelIndex(glm::ivec3 v, glm::ivec3 dims) { return (size_t(v.z) * dims.y + v.y) * dims.x + v.x; }
+
+// Which layer fills voxel v of a part, from its depth below the surface. +Z is the front, -Z the back.
+uint8_t layerAt(int part, glm::ivec3 v, glm::ivec3 dims) {
+    const glm::ivec3 hi = dims - 1 - v;
+    const int depth = std::min({v.x, v.y, v.z, hi.x, hi.y, hi.z}); // voxels to the nearest surface
+    if (depth == 0) return Zombie::Skin;
+    auto centre = [&](int axis) { return v[axis] == dims[axis] / 2 - 1 || v[axis] == dims[axis] / 2; };
+    switch (part) {
+    case Zombie::Head: // scalp, skull, brain
+        return depth == 1 ? Zombie::Muscle : depth == 2 ? Zombie::Bone : Zombie::Organ;
+    case Zombie::Torso:
+        if (v.z == 2 && centre(0)) return Zombie::Bone; // spine, near the back
+        if (v.y >= dims.y / 2) // thorax: ribcage around the heart and lungs
+            return depth == 1 ? Zombie::Muscle : depth == 2 ? Zombie::Bone : Zombie::Organ;
+        return depth == 1 ? Zombie::Muscle : Zombie::Organ; // stomach: muscle wall around the gut
+    default: // arms and legs: muscle around a bone running the full length
+        return centre(0) && centre(2) ? Zombie::Bone : Zombie::Muscle;
     }
-    return v;
 }
 
+// Linear albedo (rgb) and roughness (a) of each layer where a cut exposes it. a = 0 means "use the skin texture".
+const glm::vec4 kLayerLook[] = {
+    {0.0f, 0.0f, 0.0f, 0.0f},     // Empty
+    {0.30f, 0.20f, 0.24f, 0.7f},  // Skin, seen from a cut edge
+    {0.32f, 0.03f, 0.04f, 0.35f}, // Muscle: wet dark red
+    {0.72f, 0.66f, 0.55f, 0.6f},  // Bone
+    {0.50f, 0.14f, 0.24f, 0.25f}, // Organ: glossy pink
+};
+
+constexpr int kVertexFloats = 12; // position 3, normal 3, uv 2, layer look 4
 glm::quat poseRotation(int part, float t) {
     const glm::vec3 X(1, 0, 0), Z(0, 0, 1);
     switch (part) {
@@ -206,24 +222,83 @@ Zombie::Zombie(const std::string& skinPath) {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 
-    const std::vector<float> mesh = buildMesh();
-    glGenVertexArrays(1, &vao_);
-    glGenBuffers(1, &vbo_);
-    glBindVertexArray(vao_);
-    glBindBuffer(GL_ARRAY_BUFFER, vbo_);
-    glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(mesh.size() * sizeof(float)), mesh.data(), GL_STATIC_DRAW);
-    const GLsizei stride = 8 * sizeof(float);
-    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, stride, (void*)0);
-    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, stride, (void*)(3 * sizeof(float)));
-    glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, stride, (void*)(6 * sizeof(float)));
-    for (GLuint i = 0; i < 3; ++i) glEnableVertexAttribArray(i);
+    glGenVertexArrays(PartCount, vaos_.data());
+    glGenBuffers(PartCount, vbos_.data());
+    for (int p = 0; p < PartCount; ++p) {
+        const glm::ivec3 dims = voxelDims(p);
+        voxels_[p].resize(size_t(dims.x) * dims.y * dims.z);
+        for (int z = 0; z < dims.z; ++z)
+            for (int y = 0; y < dims.y; ++y)
+                for (int x = 0; x < dims.x; ++x) voxels_[p][voxelIndex({x, y, z}, dims)] = layerAt(p, {x, y, z}, dims);
+
+        glBindVertexArray(vaos_[p]);
+        glBindBuffer(GL_ARRAY_BUFFER, vbos_[p]);
+        const GLsizei stride = kVertexFloats * sizeof(float);
+        glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, stride, (void*)0);
+        glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, stride, (void*)(3 * sizeof(float)));
+        glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, stride, (void*)(6 * sizeof(float)));
+        glVertexAttribPointer(3, 4, GL_FLOAT, GL_FALSE, stride, (void*)(8 * sizeof(float)));
+        for (GLuint i = 0; i < 4; ++i) glEnableVertexAttribArray(i);
+        rebuildMesh(p);
+    }
     glBindVertexArray(0);
 }
 
 Zombie::~Zombie() {
     glDeleteTextures(1, &tex_);
-    glDeleteBuffers(1, &vbo_);
-    glDeleteVertexArrays(1, &vao_);
+    glDeleteBuffers(PartCount, vbos_.data());
+    glDeleteVertexArrays(PartCount, vaos_.data());
+}
+
+// Emits every voxel face whose neighbour is empty. Faces on the part's outer surface sample the skin atlas
+// (each skin pixel covers 2x2 voxels); faces exposed inside the part show their layer's material.
+void Zombie::rebuildMesh(int p) {
+    const PartDef& def = kParts[p];
+    const glm::ivec3 dims = voxelDims(p);
+    const std::vector<uint8_t>& vox = voxels_[p];
+    auto inside = [&](glm::ivec3 v) { return glm::all(glm::greaterThanEqual(v, glm::ivec3(0))) && glm::all(glm::lessThan(v, dims)); };
+    auto solid = [&](glm::ivec3 v) {
+        return inside(v) && !(cutaway_ && v.z >= dims.z / 2) && vox[voxelIndex(v, dims)] != Empty;
+    };
+
+    std::vector<float> mesh;
+    for (int z = 0; z < dims.z; ++z)
+        for (int y = 0; y < dims.y; ++y)
+            for (int x = 0; x < dims.x; ++x) {
+                const glm::ivec3 v(x, y, z);
+                if (!solid(v)) continue;
+                const uint8_t layer = vox[voxelIndex(v, dims)];
+                const glm::vec3 centre = (glm::vec3(v) + 0.5f - glm::vec3(dims) * 0.5f) * kVox;
+                for (int f = 0; f < FaceCount; ++f) {
+                    const FaceBasis& b = kBasis[f];
+                    const glm::ivec3 next = v + glm::ivec3(b.n);
+                    if (solid(next)) continue;
+                    const bool skinSurface = layer == Skin && !inside(next);
+                    const glm::vec4 look = skinSurface ? glm::vec4(0.0f) : kLayerLook[layer];
+
+                    // Voxel position on the face as seen from outside: column from the left, row from the top.
+                    const int col = b.r[b.rAxis] > 0 ? v[b.rAxis] : dims[b.rAxis] - 1 - v[b.rAxis];
+                    const int row = b.u[b.uAxis] > 0 ? dims[b.uAxis] - 1 - v[b.uAxis] : v[b.uAxis];
+                    const float u0 = float(faceOffset(Face(f), def.size)) + col * 0.5f, v0 = float(def.atlasRow) + row * 0.5f;
+
+                    const glm::vec3 c = centre + b.n * (kVox * 0.5f), r = b.r * (kVox * 0.5f), u = b.u * (kVox * 0.5f);
+                    // Corners TL, BL, BR, TR, counter-clockwise from outside.
+                    const glm::vec3 pos[4] = {c - r + u, c - r - u, c + r - u, c + r + u};
+                    const glm::vec2 uv[4] = {{u0, v0}, {u0, v0 + 0.5f}, {u0 + 0.5f, v0 + 0.5f}, {u0 + 0.5f, v0}};
+                    for (int i : {0, 1, 2, 0, 2, 3})
+                        mesh.insert(mesh.end(), {pos[i].x, pos[i].y, pos[i].z, b.n.x, b.n.y, b.n.z, uv[i].x / kAtlasW,
+                                                 uv[i].y / kAtlasH, look.r, look.g, look.b, look.a});
+                }
+            }
+    glBindBuffer(GL_ARRAY_BUFFER, vbos_[p]);
+    glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(mesh.size() * sizeof(float)), mesh.data(), GL_DYNAMIC_DRAW);
+    vertexCounts_[p] = GLsizei(mesh.size() / kVertexFloats);
+}
+
+void Zombie::setCutaway(bool on) {
+    if (on == cutaway_) return;
+    cutaway_ = on;
+    for (int p = 0; p < PartCount; ++p) rebuildMesh(p);
 }
 
 bool Zombie::exportDefaultSkin(const std::string& path) {
@@ -287,10 +362,10 @@ void Zombie::draw(const Shader& shader, const Physics& physics) const {
     glBindTexture(GL_TEXTURE_2D, tex_);
     shader.set("uBaseColor", glm::vec4(1.0f));
     shader.set("uEmissive", 1.0f);
-    glBindVertexArray(vao_);
     for (int p = 0; p < PartCount; ++p) {
         shader.set("uModel", physics.transform(bodies_[p]));
-        glDrawArrays(GL_TRIANGLES, p * 36, 36);
+        glBindVertexArray(vaos_[p]);
+        glDrawArrays(GL_TRIANGLES, 0, vertexCounts_[p]);
     }
     glBindVertexArray(0);
     shader.set("uEmissive", 0.0f);

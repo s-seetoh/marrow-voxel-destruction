@@ -114,6 +114,8 @@ int run(int argc, char** argv) {
     std::printf("OpenGL %s | %s\n", glGetString(GL_VERSION), glGetString(GL_RENDERER));
 
     glEnable(GL_DEPTH_TEST);
+    // Attribute 3 (voxel layer look) is only supplied by the zombie; everything else reads this constant (= textured).
+    glVertexAttrib4f(3, 0.0f, 0.0f, 0.0f, 0.0f);
     glEnable(GL_CULL_FACE);
     glEnable(GL_MULTISAMPLE);
 
@@ -262,13 +264,14 @@ int run(int argc, char** argv) {
                     ImGui::SeparatorText("Shadows");
                     ImGui::Checkbox("Enabled", &shadows);
                     ImGui::SliderFloat("Bias", &shadowBias, 0.0f, 0.01f, "%.4f");
-                    ImGui::SeparatorText("Floor material");
-                    ImGui::SliderFloat("Metallic", &floorMetallic, 0.0f, 1.0f);
-                    ImGui::SliderFloat("Roughness", &floorRoughness, 0.0f, 1.0f);
+                    ImGui::SeparatorText("Materials");
+                    ImGui::SliderFloat("Floor metallic", &floorMetallic, 0.0f, 1.0f);
+                    ImGui::SliderFloat("Floor roughness", &floorRoughness, 0.0f, 1.0f);
+                    if (zombie) ImGui::SliderFloat("Model roughness", &zombieRoughness, 0.0f, 1.0f);
                     ImGui::EndTabItem();
                 }
                 if (zombie && ImGui::BeginTabItem("Zombie")) {
-                    ImGui::SliderFloat("Roughness", &zombieRoughness, 0.0f, 1.0f);
+                    if (bool cut = zombie->cutaway(); ImGui::Checkbox("Cutaway (hide front half)", &cut)) zombie->setCutaway(cut);
                     if (ImGui::Button("Reassemble (R)")) zombie->reset(physics, simTime);
                     ImGui::EndTabItem();
                 }

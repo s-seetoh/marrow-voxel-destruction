@@ -21,7 +21,7 @@ Layered voxel body destruction on top of a physically based OpenGL 4.6 renderer,
 
 - [x] Destructible blocky zombie: click a limb to knock it off. Attached parts are kinematic [Jolt Physics](https://github.com/jrouwe/JoltPhysics) bodies that follow an idle animation; a hit part turns into a dynamic rigid body that tumbles and collides with everything else
 - [x] Original procedurally generated pixel-art skin with an emissive glow mask, replaceable with your own PNG
-- [ ] Voxel body: every skin pixel becomes a voxel, and each part is filled in three layers: a skin shell, muscle, and a bone core
+- [x] Voxel body: each skin pixel becomes 2×2 voxels, and each part is filled in layers: a skin shell, muscle, a bone core (skull, ribcage and spine, limb bones), and vital organs inside the bone (brain, heart and lungs, gut). Only exposed faces are meshed; cut faces show the layer underneath
 - [ ] Per-voxel destruction: shots carve holes through the layers, exposing muscle and bone with their own materials; loose chunks break off as physics debris
 - [ ] Layer materials: each layer has its own resistance (energy a round spends to pass through) and durability (damage it takes before breaking). Bone is the strongest and shields the vital organs inside it: the brain in the head, the heart and lungs in the thorax
 - [ ] Fractures and bleeding: a round stopped by bone can still fracture it, and bone and bullet fragments spray inward and cause internal bleeding that drains the part's health over time; open wounds bleed externally
@@ -30,7 +30,7 @@ Layered voxel body destruction on top of a physically based OpenGL 4.6 renderer,
 
 ### Debug tools
 
-- [x] [Dear ImGui](https://github.com/ocornut/imgui) debug panel that scales with the window, with one tab per tool. **Lighting**: sun angle/height/colour/intensity, sky light, shadow toggle and bias, floor material. **Zombie**: roughness, reassemble
+- [x] [Dear ImGui](https://github.com/ocornut/imgui) debug panel that scales with the window, with one tab per tool. **Lighting**: sun angle/height/colour/intensity, sky light, shadow toggle and bias, floor and model materials. **Zombie**: cutaway view that hides the front half to show the layers, reassemble
 - [ ] Ballistics tab: caliber picker and per-part health bars
 
 ## Build

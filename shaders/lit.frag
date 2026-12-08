@@ -3,6 +3,7 @@ in vec3 vWorldPos;
 in vec3 vNormal;
 in vec2 vUV;
 in vec4 vLightSpacePos;
+in vec4 vLayerLook;                 // a > 0: an exposed inner voxel layer (muscle, bone, organ) with its own look
 
 uniform vec4 uBaseColor;
 uniform sampler2D uBaseColorTex;   // sRGB texture, so samples arrive in linear space
@@ -94,10 +95,11 @@ void main() {
     vec3 v = normalize(uCameraPos - vWorldPos);
     vec3 h = normalize(l + v);
     vec4 texel = texture(uBaseColorTex, vUV);
-    vec3 albedo = uBaseColor.rgb * texel.rgb;
+    bool layer = vLayerLook.a > 0.0;
+    vec3 albedo = layer ? vLayerLook.rgb : uBaseColor.rgb * texel.rgb;
     vec4 mr = texture(uMetallicRoughnessTex, vUV);
-    float metallic = clamp(uMetallic * mr.b, 0.0, 1.0);
-    float roughness = clamp(uRoughness * mr.g, 0.04, 1.0); // fully smooth makes the highlight a singularity
+    float metallic = layer ? 0.0 : clamp(uMetallic * mr.b, 0.0, 1.0);
+    float roughness = clamp(layer ? vLayerLook.a : uRoughness * mr.g, 0.04, 1.0); // fully smooth makes the highlight a singularity
 
     float NdotL = max(dot(n, l), 0.0), NdotV = max(dot(n, v), 1e-4), NdotH = max(dot(n, h), 0.0);
     vec3 F0 = mix(vec3(0.04), albedo, metallic); // dielectrics reflect ~4%, metals tint by albedo
@@ -116,7 +118,7 @@ void main() {
     vec3 envSpec = sky(R, false) * envBRDF(F0, roughness, NdotV);
     vec3 envDiffuse = skyIrradiance(n) * albedo * (1.0 - metallic);
     vec3 ambient = uSkyLight * (envDiffuse + envSpec);
-    vec3 emissive = uEmissive * (1.0 - texel.a) * texel.rgb * 3.0;
+    vec3 emissive = layer ? vec3(0.0) : uEmissive * (1.0 - texel.a) * texel.rgb * 3.0;
 
     vec3 color = tonemapACES(ambient + shadow * direct + emissive);
     fragColor = vec4(pow(color, vec3(1.0 / 2.2)), 1.0); // gamma correct
