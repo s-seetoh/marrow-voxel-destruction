@@ -12,6 +12,9 @@ uniform vec3 uLightDir;            // direction towards the sun
 uniform vec3 uLightColor;
 uniform vec3 uCameraPos;
 uniform float uShininess;
+uniform float uAmbient;
+uniform float uShadowBias;        // slope-scaled depth bias
+uniform bool uShadows;
 
 out vec4 fragColor;
 
@@ -19,7 +22,7 @@ out vec4 fragColor;
 float shadowFactor(vec3 n, vec3 l) {
     vec3 p = vLightSpacePos.xyz / vLightSpacePos.w * 0.5 + 0.5;
     if (p.z > 1.0) return 1.0; // beyond the light's far plane
-    float bias = max(0.0015 * (1.0 - dot(n, l)), 0.0003);
+    float bias = max(uShadowBias * (1.0 - dot(n, l)), uShadowBias * 0.2);
     vec2 texel = 1.0 / vec2(textureSize(uShadowMap, 0));
     float lit = 0.0;
     for (int x = -1; x <= 1; ++x)
@@ -37,8 +40,8 @@ void main() {
     vec4 texel = texture(uBaseColorTex, vUV);
     vec3 albedo = uBaseColor.rgb * texel.rgb;
 
-    float shadow = shadowFactor(n, l);
-    vec3 ambient = 0.12 * albedo;
+    float shadow = uShadows ? shadowFactor(n, l) : 1.0;
+    vec3 ambient = uAmbient * albedo;
     vec3 diffuse = max(dot(n, l), 0.0) * albedo * uLightColor;
     vec3 specular = pow(max(dot(n, h), 0.0), uShininess) * uLightColor * 0.5;
     vec3 emissive = uEmissive * (1.0 - texel.a) * texel.rgb * 3.0;

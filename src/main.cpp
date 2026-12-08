@@ -2,6 +2,9 @@
 #include <GLFW/glfw3.h>
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
+#include <imgui.h>
+#include <imgui_impl_glfw.h>
+#include <imgui_impl_opengl3.h>
 #include <stb_image_write.h>
 
 #include <algorithm>
@@ -126,6 +129,12 @@ int run(int argc, char** argv) {
     glEnableVertexAttribArray(1);
     const GLuint whiteTex = makeWhiteTexture();
 
+    IMGUI_CHECKVERSION();
+    ImGui::CreateContext();
+    ImGui::GetIO().IniFilename = nullptr; // don't litter imgui.ini next to the exe
+    ImGui_ImplGlfw_InitForOpenGL(window, true);
+    ImGui_ImplOpenGL3_Init("#version 460 core");
+
     int exitCode = 0;
     {
         Shader lit(SHADER_DIR "lit.vert", SHADER_DIR "lit.frag");
@@ -156,25 +165,35 @@ int run(int argc, char** argv) {
         glfwGetCursorPos(window, &lastX, &lastY);
         int frame = 0;
 
+        // Tweakable from the debug panel.
+        float sunAngle = 0.6f, sunHeight = 1.6f, ambient = 0.12f, shadowBias = 0.0015f;
+        bool sunMoving = true, shadows = true;
+        glm::vec3 lightColor(1.0f, 0.95f, 0.9f);
+
         while (!glfwWindowShouldClose(window)) {
             // Screenshot mode uses fixed time steps so the image is reproducible.
             const float dt = screenshotPath ? kStep : std::min(float(glfwGetTime() - lastTime), 0.1f);
             lastTime = glfwGetTime();
             glfwPollEvents();
-            if (glfwGetKey(window, GLFW_KEY_ESCAPE) == GLFW_PRESS) glfwSetWindowShouldClose(window, true);
+            ImGui_ImplOpenGL3_NewFrame();
+            ImGui_ImplGlfw_NewFrame();
+            ImGui::NewFrame();
+            // Mouse/keys over the panel belong to the panel, not the scene.
+            const bool uiMouse = ImGui::GetIO().WantCaptureMouse, uiKeys = ImGui::GetIO().WantCaptureKeyboard;
+            if (!uiKeys && glfwGetKey(window, GLFW_KEY_ESCAPE) == GLFW_PRESS) glfwSetWindowShouldClose(window, true);
 
             int winW, winH;
             glfwGetFramebufferSize(window, &winW, &winH);
             const float aspect = winH > 0 ? float(winW) / float(winH) : 1.0f;
             if (zombie) {
                 // Left click breaks off whatever is under the cursor; R puts the zombie back together.
-                const bool clicking = glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
+                const bool clicking = !uiMouse && glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
                 if (clicking && !wasClicking) {
                     const glm::vec3 dir = mouseRay(window, cam, aspect);
                     if (auto body = physics.castRay(cam.position, dir, 100.0f)) zombie->hit(physics, *body, dir);
                 }
                 wasClicking = clicking;
-                const bool resetting = glfwGetKey(window, GLFW_KEY_R) == GLFW_PRESS;
+                const bool resetting = !uiKeys && glfwGetKey(window, GLFW_KEY_R) == GLFW_PRESS;
                 if (resetting && !wasResetting) zombie->reset(physics, simTime);
                 wasResetting = resetting;
 
@@ -200,16 +219,35 @@ int run(int argc, char** argv) {
             // Hold right mouse to look around; WASD + Q/E to fly.
             double x, y;
             glfwGetCursorPos(window, &x, &y);
-            const bool looking = glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_RIGHT) == GLFW_PRESS;
+            const bool looking = !uiMouse && glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_RIGHT) == GLFW_PRESS;
             glfwSetInputMode(window, GLFW_CURSOR, looking ? GLFW_CURSOR_DISABLED : GLFW_CURSOR_NORMAL);
             if (looking) cam.look(float(x - lastX), float(y - lastY));
             lastX = x; lastY = y;
-            cam.move({axis(window, GLFW_KEY_D, GLFW_KEY_A), axis(window, GLFW_KEY_E, GLFW_KEY_Q),
-                      axis(window, GLFW_KEY_W, GLFW_KEY_S)}, dt);
+            if (!uiKeys)
+                cam.move({axis(window, GLFW_KEY_D, GLFW_KEY_A), axis(window, GLFW_KEY_E, GLFW_KEY_Q),
+                          axis(window, GLFW_KEY_W, GLFW_KEY_S)}, dt);
+
+            ImGui::SetNextWindowPos({10, 10}, ImGuiCond_FirstUseEver);
+            ImGui::Begin("Debug", nullptr, ImGuiWindowFlags_AlwaysAutoResize);
+            ImGui::Text("%.1f FPS (%.2f ms)", ImGui::GetIO().Framerate, 1000.0f / ImGui::GetIO().Framerate);
+            ImGui::SeparatorText("Sun");
+            ImGui::Checkbox("Orbit", &sunMoving);
+            ImGui::SliderAngle("Angle", &sunAngle, 0.0f, 360.0f);
+            ImGui::SliderFloat("Height", &sunHeight, 0.2f, 5.0f);
+            ImGui::ColorEdit3("Colour", &lightColor.x);
+            ImGui::SliderFloat("Ambient", &ambient, 0.0f, 0.5f);
+            ImGui::SeparatorText("Shadows");
+            ImGui::Checkbox("Enabled", &shadows);
+            ImGui::SliderFloat("Bias", &shadowBias, 0.0f, 0.01f, "%.4f");
+            if (zombie) {
+                ImGui::SeparatorText("Zombie");
+                if (ImGui::Button("Reassemble (R)")) zombie->reset(physics, simTime);
+            }
+            ImGui::End();
 
             int fbw, fbh;
             glfwGetFramebufferSize(window, &fbw, &fbh);
-            if (fbw == 0 || fbh == 0) continue; // minimized
+            if (fbw == 0 || fbh == 0) { ImGui::EndFrame(); continue; } // minimized
             // Draws everything with the given shader; used for both the shadow and the main pass.
             auto drawScene = [&](const Shader& s) {
                 glActiveTexture(GL_TEXTURE0);
@@ -228,15 +266,17 @@ int run(int argc, char** argv) {
             };
 
             // Sun slowly circling at a fixed height so shadows sweep across the floor.
-            const float sunAngle = 0.6f + float(now) * 0.15f;
-            const glm::vec3 lightDir = glm::normalize(glm::vec3(std::cos(sunAngle), 1.6f, std::sin(sunAngle)));
+            if (sunMoving && !(screenshotPath && model)) sunAngle = std::fmod(sunAngle + dt * 0.15f, glm::two_pi<float>());
+            const glm::vec3 lightDir = glm::normalize(glm::vec3(std::cos(sunAngle), sunHeight, std::sin(sunAngle)));
             const glm::mat4 lightSpace = ShadowMap::lightSpace(lightDir, kShadowRadius);
 
-            shadowMap.beginDepthPass();
-            depth.use();
-            depth.set("uLightSpace", lightSpace);
-            drawScene(depth);
-            shadowMap.endDepthPass(fbw, fbh);
+            if (shadows) {
+                shadowMap.beginDepthPass();
+                depth.use();
+                depth.set("uLightSpace", lightSpace);
+                drawScene(depth);
+                shadowMap.endDepthPass(fbw, fbh);
+            }
 
             glClearColor(0.05f, 0.06f, 0.08f, 1.0f);
             glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
@@ -245,13 +285,18 @@ int run(int argc, char** argv) {
             lit.set("uProj", cam.projection(float(fbw) / float(fbh)));
             lit.set("uCameraPos", cam.position);
             lit.set("uLightDir", lightDir);
-            lit.set("uLightColor", glm::vec3(1.0f, 0.95f, 0.9f));
+            lit.set("uLightColor", lightColor);
             lit.set("uShininess", 64.0f);
             lit.set("uEmissive", 0.0f);
             lit.set("uLightSpace", lightSpace);
             lit.set("uShadowMap", 1);
+            lit.set("uShadows", int(shadows));
+            lit.set("uShadowBias", shadowBias);
+            lit.set("uAmbient", ambient);
             shadowMap.bind(1);
             drawScene(lit);
+            ImGui::Render();
+            ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
 
             // Model shots need a few frames for the driver to settle; zombie shots wait for limbs to fly.
             if (screenshotPath && ++frame == (zombie ? 40 : 3)) {
@@ -262,6 +307,10 @@ int run(int argc, char** argv) {
             glfwSwapBuffers(window);
         }
     } // GL objects destroyed while the context still exists
+
+    ImGui_ImplOpenGL3_Shutdown();
+    ImGui_ImplGlfw_Shutdown();
+    ImGui::DestroyContext();
 
     glDeleteTextures(1, &whiteTex);
     glDeleteBuffers(1, &vbo);

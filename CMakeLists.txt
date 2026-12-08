@@ -23,8 +23,9 @@ set(TINYGLTF_BUILD_LOADER_EXAMPLE OFF CACHE BOOL "" FORCE)
 set(TINYGLTF_INSTALL OFF CACHE BOOL "" FORCE)
 FetchContent_Declare(tinygltf GIT_REPOSITORY https://github.com/syoyo/tinygltf.git GIT_TAG v2.9.6 GIT_SHALLOW TRUE)
 
-# Match our dynamic MSVC runtime (/MD); Jolt defaults to the static one. Skip its samples/tests/tools.
-foreach(opt USE_STATIC_MSVC_RUNTIME_LIBRARY INTERPROCEDURAL_OPTIMIZATION ENABLE_OBJECT_STREAM ENABLE_INSTALL
+# Match our dynamic MSVC runtime (/MD); Jolt defaults to the static one. Skip its samples/tests/tools, and its
+# /Wall /WX, which turns any new warning from a newer compiler (e.g. on CI) into a build failure.
+foreach(opt USE_STATIC_MSVC_RUNTIME_LIBRARY INTERPROCEDURAL_OPTIMIZATION ENABLE_OBJECT_STREAM ENABLE_INSTALL ENABLE_ALL_WARNINGS
             TARGET_UNIT_TESTS TARGET_HELLO_WORLD TARGET_PERFORMANCE_TEST TARGET_SAMPLES TARGET_VIEWER)
   set(${opt} OFF CACHE BOOL "" FORCE)
 endforeach()
@@ -33,10 +34,20 @@ set(CPP_EXCEPTIONS_ENABLED ON CACHE BOOL "" FORCE)
 FetchContent_Declare(JoltPhysics GIT_REPOSITORY https://github.com/jrouwe/JoltPhysics.git GIT_TAG v5.3.0 GIT_SHALLOW TRUE
                      SOURCE_SUBDIR Build)
 
-FetchContent_MakeAvailable(glfw glm glew tinygltf JoltPhysics)
+FetchContent_Declare(imgui GIT_REPOSITORY https://github.com/ocornut/imgui.git GIT_TAG v1.91.8 GIT_SHALLOW TRUE)
+
+FetchContent_MakeAvailable(glfw glm glew tinygltf JoltPhysics imgui)
+
+# Dear ImGui ships no CMake project; build the core plus the GLFW/OpenGL 3 backends.
+add_library(imgui STATIC
+  ${imgui_SOURCE_DIR}/imgui.cpp ${imgui_SOURCE_DIR}/imgui_draw.cpp ${imgui_SOURCE_DIR}/imgui_tables.cpp
+  ${imgui_SOURCE_DIR}/imgui_widgets.cpp
+  ${imgui_SOURCE_DIR}/backends/imgui_impl_glfw.cpp ${imgui_SOURCE_DIR}/backends/imgui_impl_opengl3.cpp)
+target_include_directories(imgui PUBLIC ${imgui_SOURCE_DIR} ${imgui_SOURCE_DIR}/backends)
+target_link_libraries(imgui PUBLIC glfw)
 
 add_executable(renderer src/main.cpp src/Shader.cpp src/Model.cpp src/Physics.cpp src/Zombie.cpp src/ShadowMap.cpp)
-target_link_libraries(renderer PRIVATE glfw glm::glm libglew_static tinygltf Jolt)
+target_link_libraries(renderer PRIVATE glfw glm::glm libglew_static tinygltf Jolt imgui)
 # shortcut: shaders/assets load from the source tree, switch to copying them next to the exe when packaging a release.
 target_compile_definitions(renderer PRIVATE
   SHADER_DIR="${CMAKE_SOURCE_DIR}/shaders/"
