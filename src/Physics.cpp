@@ -5,6 +5,7 @@
 #include <Jolt/Core/TempAllocator.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
+#include <Jolt/Physics/Constraints/PointConstraint.h>
 #include <Jolt/Physics/PhysicsSettings.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 #include <Jolt/RegisterTypes.h>
@@ -124,5 +125,20 @@ glm::mat4 Physics::transform(JPH::BodyID id) const {
     return out;
 }
 
+
+JPH::Constraint* Physics::addBallJoint(JPH::BodyID a, JPH::BodyID b, const glm::vec3& pivot) {
+    JPH::PointConstraintSettings s;
+    s.mSpace = JPH::EConstraintSpace::WorldSpace;
+    s.mPoint1 = s.mPoint2 = JPH::RVec3(toJ(pivot));
+    JPH::TwoBodyConstraint* joint = bodies().CreateConstraint(&s, a, b);
+    system_->AddConstraint(joint); // the system keeps it alive until removeJoint()
+    return joint;
+}
+
+void Physics::removeJoint(JPH::Constraint* joint) { system_->RemoveConstraint(joint); }
+
+void Physics::setCollisionGroup(JPH::BodyID id, const JPH::GroupFilter* filter, uint32_t group, uint32_t subGroup) {
+    bodies().SetCollisionGroup(id, JPH::CollisionGroup(filter, group, subGroup));
+}
 
 void Physics::step(float dt) { system_->Update(dt, 1, temp_.get(), jobs_.get()); }

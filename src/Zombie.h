@@ -1,6 +1,8 @@
 #pragma once
 #include "Physics.h"
 
+#include <Jolt/Physics/Collision/GroupFilterTable.h>
+
 #include <GL/glew.h>
 #include <glm/glm.hpp>
 #include <array>
@@ -13,7 +15,8 @@ class Shader;
 
 // Blocky undead character made of six voxel parts (2x2 voxels per skin pixel). Each part is filled in
 // layers: a skin shell, muscle, a skeleton modelled bone by bone, and organs. Parts are kinematic physics
-// bodies that follow an idle animation; rounds carve through their voxels and damage per-zone health.
+// bodies that follow an idle animation; rounds carve through their voxels and damage per-zone health. Losing a leg
+// or dying turns the body into a ragdoll: the parts go dynamic, held together by ball joints at neck, shoulders, hips.
 class Zombie {
 public:
     enum Part { Head, Torso, ArmL, ArmR, LegL, LegR, PartCount };
@@ -57,6 +60,8 @@ public:
     bool attached(Part part) const { return attached_[part]; }
     bool blackedOut(Zone zone) const { return health_[zone].hp <= 0.0f; }
     bool dead() const { return dead_; }
+    bool bledOut() const { return bledOut_; } // died from bleeding rather than a hit
+    bool fallen() const { return ragdoll_; }
     static const char* zoneName(Zone zone);
 
     // Debug view: hidden layers are left out of the mesh, so stripping skin and muscle shows the skeleton.
@@ -86,12 +91,13 @@ private:
     void throwFragments(int part, glm::ivec3 from, float deposit, HitTally& tally);
     bool boneSevered(int part) const;  // some stretch of the limb has no bone left
     void detach(Physics& physics, int part, const glm::vec3& push);
-    // Head and thorax: a hit that takes them to 0, or any hit once they are at 0, kills; bleeding alone can take
-    // them to 0 without killing. Any other part at 0 is blacked out: what it can't absorb spreads evenly over
-    // every part that still has health (half of it; see kSpillFraction).
+    // Head and thorax: reaching 0, from a hit or from bleeding, kills. Any other part at 0 is blacked out: what it
+    // can't absorb spreads evenly over every part that still has health (half of it; see kSpillFraction).
     void takeDamage(Physics& physics, Zone zone, float hp, bool bleeding);
     bool lost(int zone) const { return zone >= ZoneArmL && !attached_[zone - 1]; } // limb shot off
     void die(Physics& physics);
+    void ragdoll(Physics& physics, const glm::vec3& push); // everything still attached goes limp and falls
+    glm::vec3 pivotWorld(int part, const Physics& physics) const; // the joint a part hangs from (neck, shoulder, hip)
 
     GLuint tex_ = 0;
     std::array<std::vector<uint8_t>, PartCount> voxels_; // Layer per voxel, x fastest, then y, then z
@@ -102,6 +108,8 @@ private:
     std::array<JPH::BodyID, PartCount> bodies_{};
     std::array<bool, PartCount> attached_{};
     std::array<Health, ZoneCount> health_{};
-    bool hasBodies_ = false, dead_ = false;
+    std::array<JPH::Constraint*, PartCount> joints_{}; // ragdoll joint to the torso, per part (owned by Physics)
+    JPH::Ref<JPH::GroupFilterTable> collisionGroups_; // jointed neighbours don't collide with each other
+    bool hasBodies_ = false, dead_ = false, bledOut_ = false, ragdoll_ = false;
     std::mt19937 rng_{1234}; // fixed seed keeps screenshots reproducible
 };

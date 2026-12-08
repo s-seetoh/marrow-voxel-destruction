@@ -4,6 +4,7 @@
 #include <Jolt/Physics/Body/MotionType.h>
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
+#include <cstdint>
 #include <memory>
 
 namespace JPH {
@@ -11,9 +12,11 @@ class PhysicsSystem;
 class TempAllocatorImpl;
 class JobSystemThreadPool;
 class BodyInterface;
+class Constraint;
+class GroupFilter;
 } // namespace JPH
 
-// Thin wrapper over Jolt: box bodies, ray casts and fixed-step simulation, in glm types.
+// Thin wrapper over Jolt: box bodies, ball joints and fixed-step simulation, in glm types.
 class Physics {
 public:
     Physics();
@@ -29,6 +32,12 @@ public:
     void addVelocity(JPH::BodyID id, const glm::vec3& delta);
     glm::mat4 transform(JPH::BodyID id) const;
 
+    // Ball joint holding two dynamic bodies together at a world-space point (free rotation, like a ragdoll).
+    JPH::Constraint* addBallJoint(JPH::BodyID a, JPH::BodyID b, const glm::vec3& pivot);
+    void removeJoint(JPH::Constraint* joint);
+    // Bodies whose groups the filter says not to collide pass through each other (jointed neighbours).
+    // A null filter collides with everything.
+    void setCollisionGroup(JPH::BodyID id, const JPH::GroupFilter* filter, uint32_t group, uint32_t subGroup);
 
     void step(float dt);
 

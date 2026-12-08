@@ -2,7 +2,7 @@
 
 Layered voxel body destruction on top of a physically based OpenGL 4.6 renderer, in modern C++. Every body part is built from skin, muscle and bone voxels and tracks its own health. Bullets of different calibers deal damage based on their real-world energy. The lighting (shadows, PBR, sky) is the foundation everything else sits on.
 
-![A voxel zombie with a blacked-out arm hanging limp and a leg shot off by a .50 BMG, blood spattering the floor](docs/zombie.png)
+![A voxel zombie falling after a .50 BMG shoots off its leg, blood spattering the floor](docs/zombie.png)
 
 ## Features
 
@@ -24,10 +24,11 @@ Layered voxel body destruction on top of a physically based OpenGL 4.6 renderer,
 - [x] Voxel body: each skin pixel becomes 2×2 voxels. Under a skin shell and muscle sits a skeleton modelled bone by bone (skull with eye sockets, teeth and jaw; segmented spine; collarbones, shoulder blades, sternum, separate ribs and pelvis; upper arm and thigh bones, elbows and knees with kneecaps, paired forearm and shin bones, wrists, ankles, fingers and toes) around the organs (brain, an eyeball, heart and lungs, gut). Only exposed faces are meshed; cut faces show the layer underneath
 - [x] Per-voxel destruction: rounds walk voxel by voxel through every part they cross and carve holes, exposing muscle, bone and organs with their own materials
 - [x] Blacked-out parts: a limb or the stomach at zero health is blacked out. Blacked-out arms hang limp. Half of any damage a blacked-out part can't absorb, from hits or bleeding, spreads evenly over every part that still has health. A limb only comes off when its bone is shot through, then tumbles away as a physics body
+- [x] Ragdoll: losing a leg makes the zombie fall, and dying makes it slump. Its parts become dynamic Jolt bodies held together by ball joints at the neck, shoulders and hips, with collisions between jointed neighbours filtered out. A fallen zombie stays alive and keeps bleeding
 - [ ] Loose chunks break off as physics debris
 - [x] Layer materials: each layer has its own resistance (energy a round spends to pass through) and durability (damage it takes before breaking). Bone is the strongest and shields the vital organs inside it: the brain in the head, the heart and lungs in the thorax
 - [x] Fractures and bleeding: a round that dumps enough energy into bone shatters it, throwing bone and bullet fragments onward that tear through muscle and organs and cause internal bleeding, even when the round itself stops. Open wounds and lost limbs bleed externally. Bleeding drains health over time
-- [x] Per-zone health (head, thorax, stomach, both arms, both legs) with damage weighted by the layer hit: organs count most, then bone, muscle and skin. The head and thorax are vital: a hit that takes either to zero kills and the zombie collapses; bleeding alone can take them to zero ("critical") without killing, but the next hit there does
+- [x] Per-zone health (head, thorax, stomach, both arms, both legs) with damage weighted by the layer hit: organs count most, then bone, muscle and skin. The head and thorax are vital: if either reaches zero, from a hit or from bleeding out, the zombie dies
 - [x] Ballistics with four calibers: 9×19mm, 5.56×45mm, 7.62×39mm and .50 BMG. Each round carries energy based on real-world muzzle energy and spends it in every voxel it passes through, so the caliber decides how deep it goes, how wide the wound is and whether it exits. A 9mm usually stays inside the skull; a .50 BMG punches straight through (`--ballistics-report` prints the numbers)
 
 ### Weapons and effects
@@ -37,7 +38,7 @@ Layered voxel body destruction on top of a physically based OpenGL 4.6 renderer,
 - [x] Particle effects: muzzle flash and sparks at the gun, blood that sprays from entry and exit wounds and splatters on the floor, bone chips that bounce, and dust and sparks where rounds hit the floor. Particles are small voxel cubes, simulated on the CPU and drawn in one instanced call through the PBR shader, so they are lit and shadowed like everything else
 ### Debug tools
 
-- [x] [Dear ImGui](https://github.com/ocornut/imgui) debug panel that scales with the window, with one tab per tool. **Lighting**: sun angle/height/colour/intensity, sky light, shadow toggle and bias, floor and model materials. **Ballistics**: caliber, time scale, last hit, particle count. **Zombie**: show or hide each layer (strip skin and muscle to see the skeleton and organs), reassemble. A health overlay in the top-right corner shows each zone's health, bleed rate, and blacked-out, critical or lost parts
+- [x] [Dear ImGui](https://github.com/ocornut/imgui) debug panel that scales with the window, with one tab per tool. **Lighting**: sun angle/height/colour/intensity, sky light, shadow toggle and bias, floor and model materials. **Ballistics**: caliber, time scale, last hit, particle count. **Zombie**: show or hide each layer (strip skin and muscle to see the skeleton and organs), reassemble. A health overlay in the top-right corner shows each zone's health, bleed rate, and blacked-out or lost parts, and whether the zombie is down, dead or bled out
 - [x] Ballistics tab: caliber picker, time scale for slow motion, and what the last round did (energy in/out, voxels destroyed)
 
 ## Build

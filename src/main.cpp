@@ -193,6 +193,23 @@ int run(int argc, char** argv) {
                     std::printf("  %s %.0f", Zombie::zoneName(Zombie::Zone(z)), zombie->health(Zombie::Zone(z)).hp);
                 std::printf("%s\n", zombie->dead() ? "  DEAD" : "");
             }
+            // Bleeding out: one 7.62 through the thorax, then nothing but bleeding until it dies.
+            zombie->reset(physics, 0.0f);
+            {
+                std::vector<Projectile> rounds{fireRound(2, zombie->partCenter(Zombie::Torso, physics) + glm::vec3(0, 0.1f, 3), {0, 0, -1})};
+                ShotLog log;
+                while (!rounds.empty()) {
+                    stepProjectiles(rounds, kStep, zombie.get(), physics, log, nullptr);
+                    std::erase_if(rounds, [](const Projectile& r) { return !r.alive; });
+                }
+                float t = 0.0f;
+                while (!zombie->dead() && t < 600.0f) {
+                    zombie->bleed(physics, kStep);
+                    t += kStep;
+                }
+                std::printf("7.62 through the thorax, then bleeding: %s after %.0f s\n",
+                            zombie->dead() ? (zombie->bledOut() ? "bled out" : "died") : "still alive", t);
+            }
             return 0;
         }
         float simTime = 0.0f, accumulator = 0.0f;
@@ -353,16 +370,16 @@ int run(int argc, char** argv) {
                 ImGui::SetNextWindowBgAlpha(0.6f);
                 ImGui::Begin("Health", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove |
                                                     ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav);
-                ImGui::TextUnformatted(zombie->dead() ? "Health: dead" : "Health");
+                ImGui::TextUnformatted(zombie->dead() ? (zombie->bledOut() ? "Health: bled out" : "Health: dead") : zombie->fallen() ? "Health: down" : "Health");
                 ImGui::Separator();
                 for (int z = 0; z < Zombie::ZoneCount; ++z) {
                     const Zombie::Health& h = zombie->health(Zombie::Zone(z));
                     const bool lost = z >= Zombie::ZoneArmL && !zombie->attached(Zombie::Part(z - 1));
-                    const bool vital = z == Zombie::ZoneHead || z == Zombie::ZoneThorax;
                     char label[32];
                     if (lost) std::snprintf(label, sizeof label, "lost");
-                    else if (h.hp > 0.0f) std::snprintf(label, sizeof label, "%.0f / %.0f", h.hp, h.maxHp);
-                    else std::snprintf(label, sizeof label, vital ? "critical" : "blacked out"); // vital at 0 from bleeding
+                    else if (h.hp > 0.0f || z == Zombie::ZoneHead || z == Zombie::ZoneThorax)
+                        std::snprintf(label, sizeof label, "%.0f / %.0f", h.hp, h.maxHp);
+                    else std::snprintf(label, sizeof label, "blacked out");
                     ImGui::ProgressBar(lost ? 0.0f : h.hp / h.maxHp, {120.0f * uiScale, 0.0f}, label);
                     ImGui::SameLine();
                     ImGui::TextUnformatted(Zombie::zoneName(Zombie::Zone(z)));

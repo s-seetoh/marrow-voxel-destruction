@@ -278,6 +278,10 @@ glm::quat poseRotation(int part, float t) {
 } // namespace
 
 Zombie::Zombie(const std::string& skinPath) {
+    // Parts joined in the ragdoll (and the two legs, side by side at the hips) pass through each other.
+    collisionGroups_ = new JPH::GroupFilterTable(PartCount);
+    for (int p : {Head, ArmL, ArmR, LegL, LegR}) collisionGroups_->DisableCollision(Torso, p);
+    collisionGroups_->DisableCollision(LegL, LegR);
     std::vector<uint8_t> skin;
     if (skinPath.empty()) {
         skin = makeDefaultSkin();
@@ -402,6 +406,10 @@ glm::mat4 Zombie::poseWorld(Part part, float time) const {
 }
 
 void Zombie::reset(Physics& physics, float time) {
+    for (JPH::Constraint*& joint : joints_) { // joints go before the bodies they hold
+        if (joint) physics.removeJoint(joint);
+        joint = nullptr;
+    }
     if (hasBodies_)
         for (JPH::BodyID id : bodies_) physics.remove(id);
     for (int z = 0; z < ZoneCount; ++z) health_[z] = {kMaxHp[z], kMaxHp[z]}; // first: the pose depends on it
@@ -411,15 +419,17 @@ void Zombie::reset(Physics& physics, float time) {
         // between the torso and the floor.
         bodies_[p] = physics.addBox(glm::vec3(kParts[p].size) * kPx * 0.5f - 0.01f, glm::vec3(m[3]), glm::quat_cast(glm::mat3(m)),
                                     JPH::EMotionType::Kinematic);
+        physics.setCollisionGroup(bodies_[p], collisionGroups_, 0, uint32_t(p));
         attached_[p] = true;
     }
     hasBodies_ = true;
-    dead_ = false;
+    dead_ = bledOut_ = ragdoll_ = false;
     fillVoxels();
     for (int p = 0; p < PartCount; ++p) rebuildMesh(p);
 }
 
 void Zombie::drive(Physics& physics, float time, float dt) {
+    if (ragdoll_) return; // physics owns the body now
     for (int p = 0; p < PartCount; ++p) {
         if (!attached_[p]) continue;
         const glm::mat4 m = poseWorld(Part(p), time);
@@ -515,6 +525,11 @@ bool Zombie::boneSevered(int p) const {
 void Zombie::detach(Physics& physics, int p, const glm::vec3& push) {
     if (!attached_[p]) return;
     attached_[p] = false;
+    if (joints_[p]) {
+        physics.removeJoint(joints_[p]);
+        joints_[p] = nullptr;
+    }
+    physics.setCollisionGroup(bodies_[p], nullptr, 0, 0); // a loose limb collides with the body again
     std::uniform_real_distribution<float> spin(-6.0f, 6.0f);
     physics.makeDynamic(bodies_[p], push + glm::vec3(0, 1.5f, 0), {spin(rng_), spin(rng_), spin(rng_)});
     if (p != Head && p != Torso) {
@@ -531,7 +546,10 @@ void Zombie::takeDamage(Physics& physics, Zone zone, float hp, bool bleeding) {
     const float taken = std::min(h.hp, hp);
     h.hp -= taken;
     if (zone == ZoneHead || zone == ZoneThorax) {
-        if (!bleeding && h.hp <= 0.0f) die(physics);
+        if (h.hp <= 0.0f) {
+            bledOut_ = bleeding;
+            die(physics);
+        }
         return;
     }
     const float rest = (hp - taken) * kSpillFraction;
@@ -540,7 +558,8 @@ void Zombie::takeDamage(Physics& physics, Zone zone, float hp, bool bleeding) {
     for (int z = 0; z < ZoneCount; ++z)
         if (z != zone && health_[z].hp > 0.0f && !lost(z)) targets.push_back(Zone(z));
     if (targets.empty()) {
-        if (!bleeding) die(physics); // nothing left to take the hit
+        bledOut_ = bleeding; // nothing left to take the damage
+        die(physics);
         return;
     }
     for (Zone t : targets) takeDamage(physics, t, rest / float(targets.size()), bleeding);
@@ -548,7 +567,21 @@ void Zombie::takeDamage(Physics& physics, Zone zone, float hp, bool bleeding) {
 
 void Zombie::die(Physics& physics) {
     dead_ = true;
-    for (int p = 0; p < PartCount; ++p) detach(physics, p, glm::vec3(0.0f));
+    ragdoll(physics, glm::vec3(0.0f));
+}
+
+void Zombie::ragdoll(Physics& physics, const glm::vec3& push) {
+    if (ragdoll_) return;
+    ragdoll_ = true;
+    for (int p = 0; p < PartCount; ++p)
+        if (attached_[p]) physics.makeDynamic(bodies_[p], push, glm::vec3(0.0f));
+    for (int p = 0; p < PartCount; ++p)
+        if (p != Torso && attached_[p]) joints_[p] = physics.addBallJoint(bodies_[Torso], bodies_[p], pivotWorld(p, physics));
+}
+
+glm::vec3 Zombie::pivotWorld(int p, const Physics& physics) const {
+    const PartDef& def = kParts[p];
+    return glm::vec3(physics.transform(bodies_[p]) * glm::vec4((def.pivot - def.center) * kPx, 1.0f));
 }
 
 void Zombie::bleed(Physics& physics, float dt) {
@@ -638,7 +671,10 @@ Zombie::Impact Zombie::impact(Physics& physics, const glm::vec3& a, const glm::v
         if (tally.damage[z] > 0.0f) takeDamage(physics, Zone(z), tally.damage[z], false);
     const glm::vec3 push = glm::normalize(b - a) * 3.0f;
     for (int p = ArmL; p < PartCount && !dead_; ++p)
-        if (attached_[p] && dirty[p] && boneSevered(p)) detach(physics, p, push);
+        if (attached_[p] && dirty[p] && boneSevered(p)) {
+            detach(physics, p, push);
+            if (p == LegL || p == LegR) ragdoll(physics, push * 0.2f); // nothing to stand on: the body falls
+        }
     return out;
 }
 void Zombie::draw(const Shader& shader, const Physics& physics) const {
