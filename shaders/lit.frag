@@ -17,7 +17,13 @@ uniform float uLightIntensity;     // sun irradiance multiplier
 uniform float uMetallic;
 uniform float uRoughness;
 uniform sampler2D uMetallicRoughnessTex; // linear; G = roughness, B = metallic (glTF)
-uniform float uSkyLight;           // strength of sky light and sky reflections
+uniform float uSkyLight;           // environment strength: lighting, reflections and background
+uniform samplerCube uEnvMap;        // environment radiance, for the background
+uniform samplerCube uIrradianceMap; // diffuse image-based lighting
+uniform samplerCube uPrefilterMap;  // specular image-based lighting, one roughness per mip
+uniform sampler2D uBrdfLut;         // split-sum environment BRDF: scale and bias on F0
+uniform float uPrefilterMaxLod;
+uniform bool uDrawSun;             // draw the analytic sun's disc on the background (the baked sky has none)
 uniform float uShadowBias;        // slope-scaled depth bias
 uniform bool uShadows;
 uniform vec3 uGlow;                // unlit light added on top (tracers)
@@ -54,33 +60,16 @@ vec3 fresnelSchlick(float cosTheta, vec3 F0) {
     return F0 + (1.0 - F0) * pow(1.0 - cosTheta, 5.0);
 }
 
-// Procedural sky radiance in direction d: blue zenith, pale horizon, dark ground. The sun disc is only
-// drawn on the dome; reflections leave it out because the direct-light BRDF already adds the sun's highlight.
-vec3 sky(vec3 d, bool withSun) {
-    const vec3 zenith = vec3(0.12, 0.28, 0.65), horizon = vec3(0.70, 0.78, 0.90), ground = vec3(0.16, 0.14, 0.12);
-    vec3 c = d.y > 0.0 ? mix(horizon, zenith, sqrt(d.y)) : mix(horizon, ground, pow(-d.y, 0.4));
-    if (withSun) {
-        float cosA = dot(d, normalize(uLightDir));
-        vec3 sun = uLightColor * uLightIntensity;
-        c += sun * (smoothstep(0.99965, 0.99975, cosA) * 20.0 + pow(max(cosA, 0.0), 400.0) * 0.6);
-    }
-    return c;
+// Fresnel for image-based lighting: rough surfaces get less of the grazing-angle boost.
+vec3 fresnelSchlickRoughness(float cosTheta, vec3 F0, float roughness) {
+    return F0 + (max(vec3(1.0 - roughness), F0) - F0) * pow(1.0 - cosTheta, 5.0);
 }
 
-// Sky light arriving at a surface with normal n, averaged over the hemisphere (cheap stand-in for irradiance).
-vec3 skyIrradiance(vec3 n) {
-    return mix(vec3(0.15, 0.14, 0.12), vec3(0.45, 0.55, 0.75), n.y * 0.5 + 0.5);
+// The sun as seen in the sky: a small hot disc with a soft glow around it.
+vec3 sunDisc(vec3 d) {
+    float cosA = dot(d, normalize(uLightDir));
+    return uLightColor * uLightIntensity * (smoothstep(0.99965, 0.99975, cosA) * 20.0 + pow(max(cosA, 0.0), 400.0) * 0.6);
 }
-
-// Karis' analytic fit of the split-sum environment BRDF: how much of the reflected sky a surface returns.
-vec3 envBRDF(vec3 F0, float roughness, float NdotV) {
-    const vec4 c0 = vec4(-1.0, -0.0275, -0.572, 0.022), c1 = vec4(1.0, 0.0425, 1.04, -0.04);
-    vec4 r = roughness * c0 + c1;
-    float a004 = min(r.x * r.x, exp2(-9.28 * NdotV)) * r.x + r.y;
-    vec2 AB = vec2(-1.04, 1.04) * a004 + r.zw;
-    return F0 * AB.x + AB.y;
-}
-
 // ACES filmic curve (Narkowicz fit): maps HDR light values into 0..1 without hard clipping.
 vec3 tonemapACES(vec3 x) {
     return clamp(x * (2.51 * x + 0.03) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
@@ -88,7 +77,8 @@ vec3 tonemapACES(vec3 x) {
 
 void main() {
     if (uSky) {
-        vec3 c = tonemapACES(sky(normalize(vWorldPos - uCameraPos), true));
+        vec3 d = normalize(vWorldPos - uCameraPos);
+        vec3 c = tonemapACES(uSkyLight * texture(uEnvMap, d).rgb + (uDrawSun ? sunDisc(d) : vec3(0.0)));
         fragColor = vec4(pow(c, vec3(1.0 / 2.2)), 1.0);
         return;
     }
@@ -113,12 +103,13 @@ void main() {
     vec3 direct = (kD * albedo / PI + specular) * radiance * NdotL;
 
     float shadow = uShadows ? shadowFactor(n, l) : 1.0;
-    // Sky reflections: rough surfaces bend the lookup towards the normal, which blurs it over the smooth
-    // gradient. shortcut: analytic sky, no prefiltered cubemap; switch when loading HDR environment maps.
+    // Image-based lighting (split-sum): diffuse from the irradiance map, specular from the prefiltered map at
+    // this roughness's mip, scaled by the BRDF lookup table.
     vec3 R = reflect(-v, n);
-    R = normalize(mix(n, R, (1.0 - roughness) * (sqrt(1.0 - roughness) + roughness)));
-    vec3 envSpec = sky(R, false) * envBRDF(F0, roughness, NdotV);
-    vec3 envDiffuse = skyIrradiance(n) * albedo * (1.0 - metallic);
+    vec3 kS = fresnelSchlickRoughness(NdotV, F0, roughness);
+    vec3 envDiffuse = (1.0 - kS) * (1.0 - metallic) * texture(uIrradianceMap, n).rgb * albedo;
+    vec2 brdf = texture(uBrdfLut, vec2(NdotV, roughness)).rg;
+    vec3 envSpec = textureLod(uPrefilterMap, R, roughness * uPrefilterMaxLod).rgb * (kS * brdf.x + brdf.y);
     vec3 ambient = uSkyLight * (envDiffuse + envSpec);
     vec3 emissive = layer ? vec3(0.0) : uEmissive * (1.0 - texel.a) * texel.rgb * 3.0;
 

@@ -12,8 +12,8 @@ Layered voxel body destruction on top of a physically based OpenGL 4.6 renderer,
 - [x] glTF 2.0 model loading (`.gltf` / `.glb`): node hierarchy, base-colour and metallic-roughness textures and factors, sRGB colour / linear data textures, bounds-checked against malformed files
 - [x] Shadow mapping: directional sun with a 2048² depth map, slope-scaled bias and 3×3 hardware PCF for soft edges
 - [x] PBR: Cook-Torrance BRDF (GGX, Smith, Schlick Fresnel), glTF metallic-roughness factors and textures, ACES tone mapping
-- [x] Procedural sky with a sun disc that lights the scene and shows up in reflections (analytic split-sum environment BRDF), so metals reflect the sky
-- [ ] Image-based lighting from HDR environment maps
+- [x] Procedural sky with a sun disc. The sky (without the sun, which is the shadow-casting light) is baked into the environment for image-based lighting
+- [x] Image-based lighting (split-sum): the environment is baked into a cubemap, then on the GPU into a diffuse irradiance map, a GGX-prefiltered specular map with one roughness per mip, and the environment BRDF lookup table. Load any equirectangular `.hdr` with `--env`, or use the built-in procedural sky
 - [ ] Deferred shading
 - [ ] HDR and bloom
 
@@ -51,6 +51,7 @@ cmake --build build --config Release
 ./build/Release/marrow                          # zombie demo
 ./build/Release/marrow path/to/model.glb        # view any glTF 2.0 model instead
 ./build/Release/marrow --screenshot out.png     # render to a PNG and exit
+./build/Release/marrow --env studio.hdr       # light the scene with an equirectangular HDR environment
 ```
 
 ### Custom skins

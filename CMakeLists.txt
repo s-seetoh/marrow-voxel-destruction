@@ -46,7 +46,7 @@ add_library(imgui STATIC
 target_include_directories(imgui PUBLIC ${imgui_SOURCE_DIR} ${imgui_SOURCE_DIR}/backends)
 target_link_libraries(imgui PUBLIC glfw)
 
-add_executable(marrow src/main.cpp src/Shader.cpp src/Model.cpp src/Physics.cpp src/Zombie.cpp src/ShadowMap.cpp src/Ballistics.cpp src/Particles.cpp)
+add_executable(marrow src/main.cpp src/Shader.cpp src/Model.cpp src/Physics.cpp src/Zombie.cpp src/ShadowMap.cpp src/Ballistics.cpp src/Particles.cpp src/Ibl.cpp)
 target_link_libraries(marrow PRIVATE glfw glm::glm libglew_static tinygltf Jolt imgui)
 # shortcut: shaders/assets load from the source tree, switch to copying them next to the exe when packaging a release.
 target_compile_definitions(marrow PRIVATE

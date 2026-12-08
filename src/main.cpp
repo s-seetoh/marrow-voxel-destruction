@@ -15,6 +15,7 @@
 
 #include "Ballistics.h"
 #include "Camera.h"
+#include "Ibl.h"
 #include "Model.h"
 #include "Particles.h"
 #include "Physics.h"
@@ -75,6 +76,7 @@ bool saveScreenshot(const char* path, int w, int h) {
 int run(int argc, char** argv) {
     std::string modelPath; // empty = zombie demo
     std::string skinPath;
+    std::string envPath; // empty = procedural sky
     const char* screenshotPath = nullptr;
     bool ballisticsReport = false;
     for (int i = 1; i < argc; ++i) {
@@ -82,6 +84,7 @@ int run(int argc, char** argv) {
         if (arg == "--screenshot" && i + 1 < argc) screenshotPath = argv[++i];
         else if (arg == "--skin" && i + 1 < argc) skinPath = argv[++i];
         else if (arg == "--ballistics-report") ballisticsReport = true;
+        else if (arg == "--env" && i + 1 < argc) envPath = argv[++i];
         else if (arg == "--export-skin" && i + 1 < argc) {
             const bool ok = Zombie::exportDefaultSkin(argv[++i]);
             std::printf(ok ? "Wrote %s\n" : "Could not write %s\n", argv[i]);
@@ -141,7 +144,12 @@ int run(int argc, char** argv) {
         Shader depth(SHADER_DIR "depth.vert", SHADER_DIR "depth.frag");
         ShadowMap shadowMap(2048);
         Particles fx(vbo);
-        constexpr float kShadowRadius = 7.5f; // covers the 10x10 floor at any sun angle
+        const Ibl ibl(envPath, vao); // bakes once; restores depth test and culling
+        {
+            int w, h;
+            glfwGetFramebufferSize(window, &w, &h);
+            glViewport(0, 0, w, h);
+        }        constexpr float kShadowRadius = 7.5f; // covers the 10x10 floor at any sun angle
         std::unique_ptr<Model> model;
         glm::mat4 fit(1.0f);
         if (!modelPath.empty()) {
@@ -363,7 +371,8 @@ int run(int argc, char** argv) {
                     ImGui::SliderFloat("Height", &sunHeight, 0.2f, 5.0f);
                     ImGui::ColorEdit3("Colour", &lightColor.x);
                     ImGui::SliderFloat("Intensity", &lightIntensity, 0.0f, 10.0f);
-                    ImGui::SeparatorText("Sky");
+                    ImGui::SeparatorText("Environment");
+                    ImGui::TextDisabled("%s", ibl.source().c_str());
                     ImGui::SliderFloat("Sky light", &skyLight, 0.0f, 2.0f);
                     ImGui::SeparatorText("Shadows");
                     ImGui::Checkbox("Enabled", &shadows);
@@ -498,7 +507,13 @@ int run(int argc, char** argv) {
             lit.set("uLightColor", lightColor);
             lit.set("uLightIntensity", lightIntensity);
             lit.set("uMetallicRoughnessTex", 2);
-            lit.set("uEmissive", 0.0f);
+            ibl.bind(3); // env, irradiance, prefiltered, BRDF LUT on units 3-6
+            lit.set("uEnvMap", 3);
+            lit.set("uIrradianceMap", 4);
+            lit.set("uPrefilterMap", 5);
+            lit.set("uBrdfLut", 6);
+            lit.set("uPrefilterMaxLod", float(Ibl::kPrefilterMips - 1));
+            lit.set("uDrawSun", int(envPath.empty()));            lit.set("uEmissive", 0.0f);
             lit.set("uLightSpace", lightSpace);
             lit.set("uShadowMap", 1);
             lit.set("uShadows", int(shadows));
