@@ -175,17 +175,7 @@ cmake --build build --config Release
 |---|---|
 | `path/to/model.glb` | View a glTF 2.0 model (`.gltf` / `.glb`) instead of the zombie |
 | `--env file.hdr` | Light the scene with an equirectangular HDR environment |
-| `--skin file.png` | Use a custom 48×68 zombie skin |
-| `--export-skin file.png` | Write the built-in skin as a template to paint over, then exit |
-| `--screenshot file.png` | Render a scripted scene to a PNG and exit |
 | `--ballistics-report` | Print the ballistics and health test results, then exit |
-| `--demo name dir` | Record a scripted clip (`destruction`, `slowmo`, `layers`, `lighting`) as PNG frames in `dir`, then exit |
-
-To package a zip like the release one, run `cpack --config build/CPackConfig.cmake -C Release -B build/package` after a Release build. Pushing a `v*` tag does the same on GitHub Actions and publishes it as a release.
-
-Turn recorded frames into a GIF with `python tools/make_gif.py dir out.gif` (needs Pillow).
-
-In the skin template each body part has one horizontal strip, with its faces left to right: front, back, left, right, top, bottom. Fully transparent pixels glow.
 
 ## Controls
 
@@ -242,8 +232,6 @@ This fires scripted shots into a fresh zombie, prints the results and exits. It 
 | Debris | .50 rounds grazing a corner and going through limbs | One chunk breaks off each time |
 | Bleed-out | One 7.62 through the thorax, then bleeding only | Dies after about 4 s |
 
-For changes to rendering or animation, `marrow --screenshot out.png` renders the scripted scene used for the README to a single image, and `marrow --demo <name> <dir>` records a whole clip (see [Run](#run)) to compare frame by frame.
-
 Every push is also built on GitHub Actions; the badge at the top shows the latest result.
 
 ## Project structure
@@ -262,7 +250,6 @@ src/
   Shader.*, Camera.h
 shaders/            GLSL: G-buffer, deferred lighting, IBL bakes, bloom, composite, FXAA, shadows
 assets/             Sample glTF model
-tools/make_gif.py   Builds the README GIFs from --demo frames
 packaging/          Readme shipped in the release zip
 docs/               README GIFs
 ```
