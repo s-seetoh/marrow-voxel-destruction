@@ -182,6 +182,41 @@ const glm::vec4 kLayerLook[] = {
 };
 
 constexpr int kVertexFloats = 12; // position 3, normal 3, uv 2, layer look 4
+
+// How each layer takes a round. Passing one voxel costs max(minLoss, energy * drag): a floor for slow rounds,
+// plus drag so fast, heavy rounds dump more energy per voxel. A voxel breaks once it has absorbed durability.
+// Tuned so a 9mm stops in ~35 cm of muscle and often stays inside the skull, while rifle rounds exit.
+struct LayerStats {
+    float minLoss, drag, durability; // J, fraction, J
+};
+const LayerStats kLayerStats[] = {
+    {0.0f, 0.0f, 0.0f},        // Empty
+    {20.0f, 0.03f, 30.0f},     // Skin
+    {40.0f, 0.06f, 60.0f},     // Muscle
+    {150.0f, 0.15f, 400.0f},   // Bone: hardest to get through and to break
+    {25.0f, 0.04f, 40.0f},     // Organ
+};
+constexpr float kCavityScale = 0.6f; // wound radius in voxels per sqrt(deposited J / 40)
+constexpr float kMaxCavity = 4.0f;
+
+// Entry and exit of segment a->b (parameter 0..1) through the box [0, dims]; false if it misses.
+bool clipToBox(glm::vec3 a, glm::vec3 b, glm::vec3 dims, float& t0, float& t1) {
+    t0 = 0.0f;
+    t1 = 1.0f;
+    const glm::vec3 d = b - a;
+    for (int i = 0; i < 3; ++i) {
+        if (std::abs(d[i]) < 1e-9f) {
+            if (a[i] < 0.0f || a[i] > dims[i]) return false;
+            continue;
+        }
+        float n = (0.0f - a[i]) / d[i], f = (dims[i] - a[i]) / d[i];
+        if (n > f) std::swap(n, f);
+        t0 = std::max(t0, n);
+        t1 = std::min(t1, f);
+        if (t0 > t1) return false;
+    }
+    return true;
+}
 glm::quat poseRotation(int part, float t) {
     const glm::vec3 X(1, 0, 0), Z(0, 0, 1);
     switch (part) {
@@ -224,13 +259,8 @@ Zombie::Zombie(const std::string& skinPath) {
 
     glGenVertexArrays(PartCount, vaos_.data());
     glGenBuffers(PartCount, vbos_.data());
+    fillVoxels();
     for (int p = 0; p < PartCount; ++p) {
-        const glm::ivec3 dims = voxelDims(p);
-        voxels_[p].resize(size_t(dims.x) * dims.y * dims.z);
-        for (int z = 0; z < dims.z; ++z)
-            for (int y = 0; y < dims.y; ++y)
-                for (int x = 0; x < dims.x; ++x) voxels_[p][voxelIndex({x, y, z}, dims)] = layerAt(p, {x, y, z}, dims);
-
         glBindVertexArray(vaos_[p]);
         glBindBuffer(GL_ARRAY_BUFFER, vbos_[p]);
         const GLsizei stride = kVertexFloats * sizeof(float);
@@ -242,6 +272,17 @@ Zombie::Zombie(const std::string& skinPath) {
         rebuildMesh(p);
     }
     glBindVertexArray(0);
+}
+
+void Zombie::fillVoxels() {
+    for (int p = 0; p < PartCount; ++p) {
+        const glm::ivec3 dims = voxelDims(p);
+        voxels_[p].resize(size_t(dims.x) * dims.y * dims.z);
+        damage_[p].assign(voxels_[p].size(), 0.0f);
+        for (int z = 0; z < dims.z; ++z)
+            for (int y = 0; y < dims.y; ++y)
+                for (int x = 0; x < dims.x; ++x) voxels_[p][voxelIndex({x, y, z}, dims)] = layerAt(p, {x, y, z}, dims);
+    }
 }
 
 Zombie::~Zombie() {
@@ -323,6 +364,8 @@ void Zombie::reset(Physics& physics, float time) {
         attached_[p] = true;
     }
     hasBodies_ = true;
+    fillVoxels();
+    for (int p = 0; p < PartCount; ++p) rebuildMesh(p);
 }
 
 void Zombie::drive(Physics& physics, float time, float dt) {
@@ -333,29 +376,100 @@ void Zombie::drive(Physics& physics, float time, float dt) {
     }
 }
 
-bool Zombie::hit(Physics& physics, JPH::BodyID body, const glm::vec3& dir) {
-    int part = -1;
-    for (int p = 0; p < PartCount; ++p)
-        if (bodies_[p] == body) part = p;
-    if (part < 0) return false;
-
-    std::uniform_real_distribution<float> spin(-8.0f, 8.0f);
-    auto detach = [&](int p, float speed) {
-        attached_[p] = false;
-        physics.makeDynamic(bodies_[p], dir * speed + glm::vec3(0, 2, 0), {spin(rng_), spin(rng_), spin(rng_)});
+bool Zombie::hitVoxel(int p, glm::ivec3 v, float& energy, int& destroyed) {
+    const glm::ivec3 dims = voxelDims(p);
+    std::vector<uint8_t>& vox = voxels_[p];
+    std::vector<float>& dmg = damage_[p];
+    auto breakVoxel = [&](size_t i) {
+        vox[i] = Empty;
+        ++destroyed;
     };
 
-    if (!attached_[part]) {
-        physics.addVelocity(bodies_[part], dir * 5.0f + glm::vec3(0, 1, 0)); // kick a loose limb
-    } else if (part == Torso) {
-        for (int p = 0; p < PartCount; ++p) // destroying the body drops everything still attached
-            if (attached_[p]) detach(p, 3.0f);
-    } else {
-        detach(part, 6.0f);
+    const size_t i = voxelIndex(v, dims);
+    const LayerStats& st = kLayerStats[vox[i]];
+    const float loss = std::max(st.minLoss, energy * st.drag);
+    const bool passes = energy > loss;
+    const float deposit = passes ? loss : energy;
+    energy -= deposit;
+    if (passes) {
+        breakVoxel(i);
+    } else if ((dmg[i] += deposit) >= st.durability) {
+        breakVoxel(i); // the round stopped here, but what it left behind still broke the voxel
     }
-    return true;
+
+    // Wound cavity: the deposited energy damages nearby voxels, falling off with distance.
+    const float radius = std::min(kMaxCavity, kCavityScale * std::sqrt(deposit / 40.0f));
+    const int r = int(radius);
+    for (int z = v.z - r; z <= v.z + r; ++z)
+        for (int y = v.y - r; y <= v.y + r; ++y)
+            for (int x = v.x - r; x <= v.x + r; ++x) {
+                const glm::ivec3 n(x, y, z);
+                if (n == v || glm::any(glm::lessThan(n, glm::ivec3(0))) || glm::any(glm::greaterThanEqual(n, dims))) continue;
+                const float dist = glm::length(glm::vec3(n - v));
+                const size_t ni = voxelIndex(n, dims);
+                if (dist > radius || vox[ni] == Empty) continue;
+                if ((dmg[ni] += deposit * (1.0f - dist / (radius + 1.0f))) >= kLayerStats[vox[ni]].durability) breakVoxel(ni);
+            }
+    return passes;
 }
 
+Zombie::Impact Zombie::impact(const Physics& physics, const glm::vec3& a, const glm::vec3& b, float& energy) {
+    Impact out;
+    if (!hasBodies_ || energy <= 0.0f) return out;
+
+    // The segment in each part's voxel space (one unit per voxel, origin at the grid corner), in order of entry.
+    struct Crossing {
+        int part;
+        float t0, t1;
+        glm::vec3 a, b;
+    };
+    std::vector<Crossing> crossings;
+    for (int p = 0; p < PartCount; ++p) {
+        const glm::mat4 toLocal = glm::inverse(physics.transform(bodies_[p]));
+        const glm::vec3 half = glm::vec3(voxelDims(p)) * 0.5f;
+        const glm::vec3 la = glm::vec3(toLocal * glm::vec4(a, 1.0f)) / kVox + half;
+        const glm::vec3 lb = glm::vec3(toLocal * glm::vec4(b, 1.0f)) / kVox + half;
+        float t0, t1;
+        if (clipToBox(la, lb, half * 2.0f, t0, t1)) crossings.push_back({p, t0, t1, la, lb});
+    }
+    std::sort(crossings.begin(), crossings.end(), [](const Crossing& x, const Crossing& y) { return x.t0 < y.t0; });
+
+    std::array<bool, PartCount> dirty{};
+    for (const Crossing& c : crossings) {
+        // Amanatides-Woo voxel walk from entry to exit.
+        const glm::ivec3 dims = voxelDims(c.part);
+        const glm::vec3 d = c.b - c.a;
+        const glm::vec3 start = c.a + d * c.t0;
+        glm::ivec3 v = glm::clamp(glm::ivec3(glm::floor(start)), glm::ivec3(0), dims - 1);
+        glm::ivec3 step;
+        glm::vec3 tMax, tDelta;
+        for (int i = 0; i < 3; ++i) {
+            step[i] = d[i] > 0 ? 1 : -1;
+            tDelta[i] = std::abs(d[i]) > 1e-9f ? 1.0f / std::abs(d[i]) : 1e30f;
+            const float boundary = float(v[i] + (d[i] > 0 ? 1 : 0));
+            tMax[i] = std::abs(d[i]) > 1e-9f ? c.t0 + (boundary - start[i]) / d[i] : 1e30f;
+        }
+        float t = c.t0;
+        while (t <= c.t1 && glm::all(glm::greaterThanEqual(v, glm::ivec3(0))) && glm::all(glm::lessThan(v, dims))) {
+            if (voxels_[c.part][voxelIndex(v, dims)] != Empty) {
+                out.hit = true;
+                dirty[c.part] = true;
+                if (!hitVoxel(c.part, v, energy, out.voxelsDestroyed)) {
+                    out.t = t;
+                    break;
+                }
+            }
+            const int axis = tMax.x < tMax.y ? (tMax.x < tMax.z ? 0 : 2) : (tMax.y < tMax.z ? 1 : 2);
+            t = tMax[axis];
+            tMax[axis] += tDelta[axis];
+            v[axis] += step[axis];
+        }
+        if (energy <= 0.0f) break;
+    }
+    for (int p = 0; p < PartCount; ++p)
+        if (dirty[p]) rebuildMesh(p);
+    return out;
+}
 void Zombie::draw(const Shader& shader, const Physics& physics) const {
     if (!hasBodies_) return;
     glActiveTexture(GL_TEXTURE0);

@@ -13,6 +13,7 @@
 #include <string>
 #include <vector>
 
+#include "Ballistics.h"
 #include "Camera.h"
 #include "Model.h"
 #include "Physics.h"
@@ -61,18 +62,6 @@ glm::mat4 fitToUnit(const Model& model) {
     return glm::scale(glm::mat4(1.0f), glm::vec3(2.0f / extent)) * glm::translate(glm::mat4(1.0f), -base);
 }
 
-// World-space direction from the camera through the mouse cursor.
-glm::vec3 mouseRay(GLFWwindow* window, const Camera& cam, float aspect) {
-    double mx, my;
-    int ww, wh;
-    glfwGetCursorPos(window, &mx, &my);
-    glfwGetWindowSize(window, &ww, &wh);
-    const glm::vec4 ndc(2.0f * float(mx) / float(ww) - 1.0f, 1.0f - 2.0f * float(my) / float(wh), 1.0f, 1.0f);
-    glm::vec4 farPoint = glm::inverse(cam.projection(aspect) * cam.view()) * ndc;
-    farPoint /= farPoint.w;
-    return glm::normalize(glm::vec3(farPoint) - cam.position);
-}
-
 bool saveScreenshot(const char* path, int w, int h) {
     std::vector<unsigned char> pixels(size_t(w) * size_t(h) * 3);
     glReadBuffer(GL_BACK);
@@ -86,10 +75,12 @@ int run(int argc, char** argv) {
     std::string modelPath; // empty = zombie demo
     std::string skinPath;
     const char* screenshotPath = nullptr;
+    bool ballisticsReport = false;
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
         if (arg == "--screenshot" && i + 1 < argc) screenshotPath = argv[++i];
         else if (arg == "--skin" && i + 1 < argc) skinPath = argv[++i];
+        else if (arg == "--ballistics-report") ballisticsReport = true;
         else if (arg == "--export-skin" && i + 1 < argc) {
             const bool ok = Zombie::exportDefaultSkin(argv[++i]);
             std::printf(ok ? "Wrote %s\n" : "Could not write %s\n", argv[i]);
@@ -165,8 +156,30 @@ int run(int argc, char** argv) {
             zombie->reset(physics, 0.0f);
         }
         constexpr float kStep = 1.0f / 60.0f;
+
+        // Fires every caliber straight into a fresh head, torso and leg and prints what happened, to check tuning.
+        if (zombie && ballisticsReport) {
+            for (Zombie::Part part : {Zombie::Head, Zombie::Torso, Zombie::LegL})
+                for (int cal = 0; cal < kCaliberCount; ++cal) {
+                    zombie->reset(physics, 0.0f);
+                    const glm::vec3 target = zombie->partCenter(part, physics);
+                    std::vector<Projectile> shot{fireRound(cal, target + glm::vec3(0, 0, 3), {0, 0, -1})};
+                    ShotLog log;
+                    while (!shot.empty()) {
+                        stepProjectiles(shot, kStep, zombie.get(), physics, log);
+                        std::erase_if(shot, [](const Projectile& r) { return !r.alive; });
+                    }
+                    std::printf("%-6s %-10s %6.0f J in  %6.0f J out  %4d voxels  %s\n", part == Zombie::Head ? "head" : part == Zombie::Torso ? "torso" : "leg",
+                                kCalibers[cal].name, log.energyIn, log.energyOut, log.voxelsDestroyed, log.energyOut > 0 ? "exits" : "stops inside");
+                }
+            return 0;
+        }
         float simTime = 0.0f, accumulator = 0.0f;
-        bool wasClicking = false, wasResetting = false;
+        bool wasFiring = false, wasResetting = false;
+        std::vector<Projectile> rounds;
+        ShotLog shotLog;
+        int caliber = 0;
+        float timeScale = 1.0f; // slow motion, so rounds can be watched in flight
 
         Camera cam;
         double lastX = 0, lastY = 0, lastTime = glfwGetTime();
@@ -202,37 +215,36 @@ int run(int argc, char** argv) {
             const bool uiMouse = ImGui::GetIO().WantCaptureMouse, uiKeys = ImGui::GetIO().WantCaptureKeyboard;
             if (!uiKeys && glfwGetKey(window, GLFW_KEY_ESCAPE) == GLFW_PRESS) glfwSetWindowShouldClose(window, true);
 
-            int winW, winH;
-            glfwGetFramebufferSize(window, &winW, &winH);
-            const float aspect = winH > 0 ? float(winW) / float(winH) : 1.0f;
-            if (zombie) {
-                // Left click breaks off whatever is under the cursor; R puts the zombie back together.
-                const bool clicking = !uiMouse && glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
-                if (clicking && !wasClicking) {
-                    const glm::vec3 dir = mouseRay(window, cam, aspect);
-                    if (auto body = physics.castRay(cam.position, dir, 100.0f)) zombie->hit(physics, *body, dir);
-                }
-                wasClicking = clicking;
-                const bool resetting = !uiKeys && glfwGetKey(window, GLFW_KEY_R) == GLFW_PRESS;
-                if (resetting && !wasResetting) zombie->reset(physics, simTime);
-                wasResetting = resetting;
+            // Left click fires the selected caliber through the crosshair; 1-4 pick the caliber; R reassembles.
+            const bool firing = !uiMouse && glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
+            // Rounds leave a muzzle below-right of the eye (so tracers are visible) and cross the crosshair at the
+            // zero distance, like a sighted-in rifle.
+            constexpr float kZeroDistance = 7.0f;
+            const glm::vec3 camUp = glm::cross(cam.right(), cam.front());
+            const glm::vec3 muzzle = cam.position + cam.right() * 0.12f - camUp * 0.1f + cam.front() * 0.3f;
+            auto fireAt = [&](int cal, const glm::vec3& point) { rounds.push_back(fireRound(cal, muzzle, point - muzzle)); };
+            if (firing && !wasFiring) fireAt(caliber, cam.position + cam.front() * kZeroDistance);
+            wasFiring = firing;
+            for (int i = 0; i < kCaliberCount && !uiKeys; ++i)
+                if (glfwGetKey(window, GLFW_KEY_1 + i) == GLFW_PRESS) caliber = i;
+            const bool resetting = !uiKeys && glfwGetKey(window, GLFW_KEY_R) == GLFW_PRESS;
+            if (zombie && resetting && !wasResetting) zombie->reset(physics, simTime);
+            wasResetting = resetting;
 
-                // Scripted shots so the screenshot shows limbs flying.
-                if (screenshotPath && frame == 10)
-                    for (Zombie::Part p : {Zombie::Head, Zombie::ArmR}) {
-                        const glm::vec3 dir = glm::normalize(zombie->partCenter(p, physics) - cam.position);
-                        if (auto body = physics.castRay(cam.position, dir, 100.0f)) zombie->hit(physics, *body, dir);
-                    }
+            // Scripted shots so the screenshot shows what each caliber does.
+            if (zombie && screenshotPath && frame == 10)
+                for (auto [part, cal] : {std::pair{Zombie::Head, 3}, {Zombie::Torso, 1}, {Zombie::ArmR, 0}})
+                    fireAt(cal, zombie->partCenter(part, physics));
 
-                accumulator += dt;
-                while (accumulator >= kStep) {
-                    simTime += kStep;
-                    zombie->drive(physics, simTime, kStep);
-                    physics.step(kStep);
-                    accumulator -= kStep;
-                }
-            } else {
-                simTime += dt;
+            // Fixed real-time steps; the time scale shrinks how much simulated time each one covers.
+            accumulator += dt;
+            while (accumulator >= kStep) {
+                const float step = kStep * timeScale;
+                simTime += step;
+                if (zombie) zombie->drive(physics, simTime, step);
+                physics.step(step);
+                stepProjectiles(rounds, step, zombie.get(), physics, shotLog);
+                accumulator -= kStep;
             }
             const double now = screenshotPath && model ? 0.8 : simTime;
 
@@ -270,6 +282,24 @@ int run(int argc, char** argv) {
                     if (zombie) ImGui::SliderFloat("Model roughness", &zombieRoughness, 0.0f, 1.0f);
                     ImGui::EndTabItem();
                 }
+                if (ImGui::BeginTabItem("Ballistics")) {
+                    ImGui::SeparatorText("Caliber (keys 1-4)");
+                    for (int i = 0; i < kCaliberCount; ++i) {
+                        ImGui::RadioButton(kCalibers[i].name, &caliber, i);
+                        ImGui::SameLine(110.0f * uiScale);
+                        ImGui::TextDisabled("%6.0f J  %4.0f m/s", kCalibers[i].energy, kCalibers[i].velocity);
+                    }
+                    ImGui::SliderFloat("Time scale", &timeScale, 0.01f, 1.0f, "%.2f", ImGuiSliderFlags_Logarithmic);
+                    ImGui::SeparatorText("Last hit");
+                    if (shotLog.caliber < 0) {
+                        ImGui::TextDisabled("No hits yet");
+                    } else {
+                        ImGui::Text("%s: %.0f J in, %.0f J out", kCalibers[shotLog.caliber].name, shotLog.energyIn, shotLog.energyOut);
+                        ImGui::Text("%s, %d voxels destroyed", shotLog.energyOut > 0.0f ? "Went through" : "Stopped inside",
+                                    shotLog.voxelsDestroyed);
+                    }
+                    ImGui::EndTabItem();
+                }
                 if (zombie && ImGui::BeginTabItem("Zombie")) {
                     if (bool cut = zombie->cutaway(); ImGui::Checkbox("Cutaway (hide front half)", &cut)) zombie->setCutaway(cut);
                     if (ImGui::Button("Reassemble (R)")) zombie->reset(physics, simTime);
@@ -278,6 +308,17 @@ int run(int argc, char** argv) {
                 ImGui::EndTabBar();
             }
             ImGui::End();
+
+            // Crosshair at the screen centre, where rounds go.
+            {
+                const ImVec2 c = ImGui::GetMainViewport()->GetCenter();
+                const float s = 7.0f * uiScale;
+                ImDrawList* dl = ImGui::GetForegroundDrawList();
+                for (auto [colour, width] : {std::pair{IM_COL32(0, 0, 0, 160), 3.0f}, {IM_COL32(255, 255, 255, 230), 1.5f}}) {
+                    dl->AddLine({c.x - s, c.y}, {c.x + s, c.y}, colour, width * uiScale);
+                    dl->AddLine({c.x, c.y - s}, {c.x, c.y + s}, colour, width * uiScale);
+                }
+            }
 
             int fbw, fbh;
             glfwGetFramebufferSize(window, &fbw, &fbh);
@@ -350,6 +391,26 @@ int run(int argc, char** argv) {
             glCullFace(GL_BACK);
             lit.set("uSky", 0);
             drawScene(lit);
+
+            // Tracers: a glowing streak behind each round, 1-3 m depending on how far it moved this step.
+            glActiveTexture(GL_TEXTURE0);
+            glBindTexture(GL_TEXTURE_2D, whiteTex);
+            lit.set("uBaseColor", glm::vec4(0.0f, 0.0f, 0.0f, 1.0f));
+            lit.set("uGlow", glm::vec3(6.0f, 2.5f, 0.6f));
+            glBindVertexArray(vao);
+            for (const Projectile& r : rounds) {
+                const glm::vec3 seg = r.pos - r.prev;
+                const float stepLen = glm::length(seg);
+                if (stepLen < 1e-4f) continue;
+                const glm::vec3 dir = seg / stepLen;
+                const float len = std::min(std::clamp(stepLen, 1.0f, 3.0f), glm::length(r.pos - r.origin));
+                const glm::vec3 side = glm::normalize(glm::cross(std::abs(dir.y) > 0.99f ? glm::vec3(1, 0, 0) : glm::vec3(0, 1, 0), dir));
+                const glm::vec3 up = glm::cross(dir, side);
+                lit.set("uModel", glm::mat4(glm::vec4(side * 0.006f, 0), glm::vec4(up * 0.006f, 0), glm::vec4(dir * len, 0),
+                                            glm::vec4(r.pos - dir * len * 0.5f, 1)));
+                glDrawArrays(GL_TRIANGLES, 0, 36);
+            }
+            lit.set("uGlow", glm::vec3(0.0f));
 
             ImGui::Render();
             ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());

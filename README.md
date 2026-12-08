@@ -2,7 +2,7 @@
 
 Layered voxel body destruction on top of a physically based OpenGL 4.6 renderer, in modern C++. Every body part is built from skin, muscle and bone voxels and tracks its own health. Bullets of different calibers deal damage based on their real-world energy. The lighting (shadows, PBR, sky) is the foundation everything else sits on.
 
-![A blocky zombie losing its head and arm](docs/zombie.png)
+![A voxel zombie after a .50 BMG round through the head](docs/zombie.png)
 
 ## Features
 
@@ -19,19 +19,26 @@ Layered voxel body destruction on top of a physically based OpenGL 4.6 renderer,
 
 ### Body destruction
 
-- [x] Destructible blocky zombie: click a limb to knock it off. Attached parts are kinematic [Jolt Physics](https://github.com/jrouwe/JoltPhysics) bodies that follow an idle animation; a hit part turns into a dynamic rigid body that tumbles and collides with everything else
+- [x] Blocky zombie whose parts are kinematic [Jolt Physics](https://github.com/jrouwe/JoltPhysics) bodies following an idle animation
 - [x] Original procedurally generated pixel-art skin with an emissive glow mask, replaceable with your own PNG
 - [x] Voxel body: each skin pixel becomes 2×2 voxels, and each part is filled in layers: a skin shell, muscle, a bone core (skull, ribcage and spine, limb bones), and vital organs inside the bone (brain, heart and lungs, gut). Only exposed faces are meshed; cut faces show the layer underneath
-- [ ] Per-voxel destruction: shots carve holes through the layers, exposing muscle and bone with their own materials; loose chunks break off as physics debris
-- [ ] Layer materials: each layer has its own resistance (energy a round spends to pass through) and durability (damage it takes before breaking). Bone is the strongest and shields the vital organs inside it: the brain in the head, the heart and lungs in the thorax
+- [x] Per-voxel destruction: rounds walk voxel by voxel through every part they cross and carve holes, exposing muscle, bone and organs with their own materials
+- [ ] Loose chunks break off as physics debris; limbs come off
+- [x] Layer materials: each layer has its own resistance (energy a round spends to pass through) and durability (damage it takes before breaking). Bone is the strongest and shields the vital organs inside it: the brain in the head, the heart and lungs in the thorax
 - [ ] Fractures and bleeding: a round stopped by bone can still fracture it, and bone and bullet fragments spray inward and cause internal bleeding that drains the part's health over time; open wounds bleed externally
 - [ ] Per-body-part health (head, thorax, stomach, arms, legs) with damage weighted by the layer hit; a limb comes off when its bone is shot through or its health reaches zero
-- [ ] Ballistics with four calibers: 9×19mm, 5.56×45mm, 7.62×39mm and .50 BMG. Each round carries energy based on real-world muzzle energy and spends it in every voxel it passes through, so the caliber decides how deep it goes, how wide the wound is and whether it exits
+- [x] Ballistics with four calibers: 9×19mm, 5.56×45mm, 7.62×39mm and .50 BMG. Each round carries energy based on real-world muzzle energy and spends it in every voxel it passes through, so the caliber decides how deep it goes, how wide the wound is and whether it exits. A 9mm usually stays inside the skull; a .50 BMG punches straight through (`--ballistics-report` prints the numbers)
 
+### Weapons and effects
+
+- [x] Crosshair at the centre of the screen; rounds leave a muzzle just below-right of the eye, zeroed to cross the crosshair at 7 m
+- [x] Real projectiles: each round flies at its caliber's real muzzle velocity with gravity drop instead of hitting instantly, and is drawn as a glowing tracer
+- [ ] Particle effects: muzzle flash and sparks at the gun, blood splatter where rounds hit flesh, bone fragments when bone breaks, and dust and sparks when rounds hit the floor; particles are lit and fall with gravity
 ### Debug tools
 
 - [x] [Dear ImGui](https://github.com/ocornut/imgui) debug panel that scales with the window, with one tab per tool. **Lighting**: sun angle/height/colour/intensity, sky light, shadow toggle and bias, floor and model materials. **Zombie**: cutaway view that hides the front half to show the layers, reassemble
-- [ ] Ballistics tab: caliber picker and per-part health bars
+- [x] Ballistics tab: caliber picker, time scale for slow motion, and what the last round did (energy in/out, voxels destroyed)
+- [ ] Per-part health bars
 
 ## Build
 
@@ -58,8 +65,9 @@ Each body part has one horizontal strip in the template, with its faces left to 
 
 | Input | Action |
 |---|---|
-| Left click | Knock off the part under the cursor (click the torso to topple everything; click loose parts to kick them) |
-| R | Reassemble the zombie |
+| Left click | Fire the selected caliber at the crosshair |
+| 1 - 4 | Pick the caliber: 9×19mm, 5.56×45mm, 7.62×39mm, .50 BMG |
+| R | Reassemble the zombie and heal every voxel |
 | Right mouse (hold) | Look around |
 | W A S D | Move |
 | Q / E | Down / up |

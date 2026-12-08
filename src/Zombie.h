@@ -5,15 +5,14 @@
 #include <glm/glm.hpp>
 #include <array>
 #include <cstdint>
-#include <random>
 #include <string>
 #include <vector>
 
 class Shader;
 
 // Blocky undead character made of six voxel parts (2x2 voxels per skin pixel). Each part is filled in
-// layers: a skin shell, muscle, bone, and vital organs inside the bone. Attached parts are kinematic
-// bodies that follow an idle animation; a hit part becomes a dynamic rigid body and falls off.
+// layers: a skin shell, muscle, bone, and vital organs inside the bone. Parts are kinematic physics
+// bodies that follow an idle animation; rounds carve through their voxels.
 class Zombie {
 public:
     enum Part { Head, Torso, ArmL, ArmR, LegL, LegR, PartCount };
@@ -25,9 +24,16 @@ public:
     Zombie(const Zombie&) = delete;
     Zombie& operator=(const Zombie&) = delete;
 
-    void reset(Physics& physics, float time);            // reattach every part
+    void reset(Physics& physics, float time);            // reattach every part and restore every voxel
     void drive(Physics& physics, float time, float dt);  // animate attached parts (call before each physics step)
-    bool hit(Physics& physics, JPH::BodyID body, const glm::vec3& dir); // false if the body isn't ours
+    struct Impact {
+        bool hit = false;        // the segment touched at least one solid voxel
+        float t = 1.0f;          // where along the segment the round stopped (1 = it kept going)
+        int voxelsDestroyed = 0;
+    };
+    // Pushes a round along the world-space segment a->b through every part it crosses, spending energy in each
+    // voxel and destroying the ones it breaks. energy is updated; 0 means the round stopped inside.
+    Impact impact(const Physics& physics, const glm::vec3& a, const glm::vec3& b, float& energy);
     void draw(const Shader& shader, const Physics& physics) const;
     glm::vec3 partCenter(Part part, const Physics& physics) const;
 
@@ -41,14 +47,17 @@ public:
 private:
     glm::mat4 poseWorld(Part part, float time) const;
     void rebuildMesh(int part); // re-mesh one part after its voxels change
+    void fillVoxels();          // every part back to its intact layers
+    // Spends energy in voxel v; returns false if the round stops there.
+    bool hitVoxel(int part, glm::ivec3 v, float& energy, int& destroyed);
 
     GLuint tex_ = 0;
     std::array<std::vector<uint8_t>, PartCount> voxels_; // Layer per voxel, x fastest, then y, then z
+    std::array<std::vector<float>, PartCount> damage_;   // energy (J) each voxel has absorbed so far
     std::array<GLuint, PartCount> vaos_{}, vbos_{};
     std::array<GLsizei, PartCount> vertexCounts_{};
     bool cutaway_ = false;
     std::array<JPH::BodyID, PartCount> bodies_{};
     std::array<bool, PartCount> attached_{};
     bool hasBodies_ = false;
-    std::mt19937 rng_{1234}; // fixed seed keeps screenshots reproducible
 };

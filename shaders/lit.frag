@@ -19,6 +19,7 @@ uniform sampler2D uMetallicRoughnessTex; // linear; G = roughness, B = metallic 
 uniform float uSkyLight;           // strength of sky light and sky reflections
 uniform float uShadowBias;        // slope-scaled depth bias
 uniform bool uShadows;
+uniform vec3 uGlow;                // unlit light added on top (tracers)
 uniform bool uSky;                 // drawing the sky dome itself
 
 out vec4 fragColor;
@@ -120,6 +121,6 @@ void main() {
     vec3 ambient = uSkyLight * (envDiffuse + envSpec);
     vec3 emissive = layer ? vec3(0.0) : uEmissive * (1.0 - texel.a) * texel.rgb * 3.0;
 
-    vec3 color = tonemapACES(ambient + shadow * direct + emissive);
+    vec3 color = tonemapACES(ambient + shadow * direct + emissive + uGlow);
     fragColor = vec4(pow(color, vec3(1.0 / 2.2)), 1.0); // gamma correct
 }

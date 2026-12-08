@@ -4,8 +4,6 @@
 #include <Jolt/Core/JobSystemThreadPool.h>
 #include <Jolt/Core/TempAllocator.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
-#include <Jolt/Physics/Collision/CastResult.h>
-#include <Jolt/Physics/Collision/RayCast.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/PhysicsSettings.h>
 #include <Jolt/Physics/PhysicsSystem.h>
@@ -126,11 +124,5 @@ glm::mat4 Physics::transform(JPH::BodyID id) const {
     return out;
 }
 
-std::optional<JPH::BodyID> Physics::castRay(const glm::vec3& origin, const glm::vec3& dir, float maxDist) const {
-    const JPH::RRayCast ray{JPH::RVec3(toJ(origin)), toJ(glm::normalize(dir) * maxDist)};
-    JPH::RayCastResult hit;
-    if (!system_->GetNarrowPhaseQuery().CastRay(ray, hit)) return std::nullopt;
-    return hit.mBodyID;
-}
 
 void Physics::step(float dt) { system_->Update(dt, 1, temp_.get(), jobs_.get()); }

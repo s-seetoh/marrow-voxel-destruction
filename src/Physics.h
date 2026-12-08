@@ -5,7 +5,6 @@
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include <memory>
-#include <optional>
 
 namespace JPH {
 class PhysicsSystem;
@@ -30,8 +29,6 @@ public:
     void addVelocity(JPH::BodyID id, const glm::vec3& delta);
     glm::mat4 transform(JPH::BodyID id) const;
 
-    // First body hit by the ray, if any.
-    std::optional<JPH::BodyID> castRay(const glm::vec3& origin, const glm::vec3& dir, float maxDist) const;
 
     void step(float dt);
 
