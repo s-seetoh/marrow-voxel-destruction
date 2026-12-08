@@ -12,7 +12,11 @@
 
 #include "Camera.h"
 #include "Model.h"
+#include "Physics.h"
 #include "Shader.h"
+#include "Zombie.h"
+
+#include <memory>
 
 namespace {
 
@@ -53,6 +57,18 @@ glm::mat4 fitToUnit(const Model& model) {
     return glm::scale(glm::mat4(1.0f), glm::vec3(2.0f / extent)) * glm::translate(glm::mat4(1.0f), -base);
 }
 
+// World-space direction from the camera through the mouse cursor.
+glm::vec3 mouseRay(GLFWwindow* window, const Camera& cam, float aspect) {
+    double mx, my;
+    int ww, wh;
+    glfwGetCursorPos(window, &mx, &my);
+    glfwGetWindowSize(window, &ww, &wh);
+    const glm::vec4 ndc(2.0f * float(mx) / float(ww) - 1.0f, 1.0f - 2.0f * float(my) / float(wh), 1.0f, 1.0f);
+    glm::vec4 farPoint = glm::inverse(cam.projection(aspect) * cam.view()) * ndc;
+    farPoint /= farPoint.w;
+    return glm::normalize(glm::vec3(farPoint) - cam.position);
+}
+
 bool saveScreenshot(const char* path, int w, int h) {
     std::vector<unsigned char> pixels(size_t(w) * size_t(h) * 3);
     glReadBuffer(GL_BACK);
@@ -63,12 +79,18 @@ bool saveScreenshot(const char* path, int w, int h) {
 }
 
 int run(int argc, char** argv) {
-    std::string modelPath = ASSET_DIR "models/Cube/Cube.gltf";
+    std::string modelPath; // empty = zombie demo
+    std::string skinPath;
     const char* screenshotPath = nullptr;
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
         if (arg == "--screenshot" && i + 1 < argc) screenshotPath = argv[++i];
-        else modelPath = arg;
+        else if (arg == "--skin" && i + 1 < argc) skinPath = argv[++i];
+        else if (arg == "--export-skin" && i + 1 < argc) {
+            const bool ok = Zombie::exportDefaultSkin(argv[++i]);
+            std::printf(ok ? "Wrote %s\n" : "Could not write %s\n", argv[i]);
+            return ok ? 0 : 1;
+        } else modelPath = arg;
     }
 
     glfwSetErrorCallback(glfwError);
@@ -106,20 +128,70 @@ int run(int argc, char** argv) {
     int exitCode = 0;
     {
         Shader lit(SHADER_DIR "lit.vert", SHADER_DIR "lit.frag");
-        Model model(modelPath);
-        const glm::mat4 fit = fitToUnit(model);
+        std::unique_ptr<Model> model;
+        glm::mat4 fit(1.0f);
+        if (!modelPath.empty()) {
+            model = std::make_unique<Model>(modelPath);
+            fit = fitToUnit(*model);
+        }
+
+        // Physics world: the floor plus the zombie's parts (zombie demo only).
+        Physics physics;
+        physics.addBox({5.0f, 0.05f, 5.0f}, {0, -0.55f, 0}, glm::quat(1, 0, 0, 0), JPH::EMotionType::Static);
+        std::unique_ptr<Zombie> zombie;
+        if (!model) {
+            zombie = std::make_unique<Zombie>(skinPath);
+            zombie->reset(physics, 0.0f);
+        }
+        constexpr float kStep = 1.0f / 60.0f;
+        float simTime = 0.0f, accumulator = 0.0f;
+        bool wasClicking = false, wasResetting = false;
+
         Camera cam;
         double lastX = 0, lastY = 0, lastTime = glfwGetTime();
         glfwGetCursorPos(window, &lastX, &lastY);
         int frame = 0;
 
         while (!glfwWindowShouldClose(window)) {
-            // Screenshot mode uses a fixed time so the image is reproducible.
-            const double now = screenshotPath ? 0.8 : glfwGetTime();
-            const float dt = float(glfwGetTime() - lastTime);
+            // Screenshot mode uses fixed time steps so the image is reproducible.
+            const float dt = screenshotPath ? kStep : std::min(float(glfwGetTime() - lastTime), 0.1f);
             lastTime = glfwGetTime();
             glfwPollEvents();
             if (glfwGetKey(window, GLFW_KEY_ESCAPE) == GLFW_PRESS) glfwSetWindowShouldClose(window, true);
+
+            int winW, winH;
+            glfwGetFramebufferSize(window, &winW, &winH);
+            const float aspect = winH > 0 ? float(winW) / float(winH) : 1.0f;
+            if (zombie) {
+                // Left click breaks off whatever is under the cursor; R puts the zombie back together.
+                const bool clicking = glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
+                if (clicking && !wasClicking) {
+                    const glm::vec3 dir = mouseRay(window, cam, aspect);
+                    if (auto body = physics.castRay(cam.position, dir, 100.0f)) zombie->hit(physics, *body, dir);
+                }
+                wasClicking = clicking;
+                const bool resetting = glfwGetKey(window, GLFW_KEY_R) == GLFW_PRESS;
+                if (resetting && !wasResetting) zombie->reset(physics, simTime);
+                wasResetting = resetting;
+
+                // Scripted shots so the screenshot shows limbs flying.
+                if (screenshotPath && frame == 10)
+                    for (Zombie::Part p : {Zombie::Head, Zombie::ArmR}) {
+                        const glm::vec3 dir = glm::normalize(zombie->partCenter(p, physics) - cam.position);
+                        if (auto body = physics.castRay(cam.position, dir, 100.0f)) zombie->hit(physics, *body, dir);
+                    }
+
+                accumulator += dt;
+                while (accumulator >= kStep) {
+                    simTime += kStep;
+                    zombie->drive(physics, simTime, kStep);
+                    physics.step(kStep);
+                    accumulator -= kStep;
+                }
+            } else {
+                simTime += dt;
+            }
+            const double now = screenshotPath && model ? 0.8 : simTime;
 
             // Hold right mouse to look around; WASD + Q/E to fly.
             double x, y;
@@ -146,6 +218,7 @@ int run(int argc, char** argv) {
             lit.set("uLightPos", lightPos);
             lit.set("uLightColor", glm::vec3(1.0f, 0.95f, 0.9f));
             lit.set("uShininess", 64.0f);
+            lit.set("uEmissive", 0.0f);
 
             // Floor
             glActiveTexture(GL_TEXTURE0);
@@ -155,18 +228,21 @@ int run(int argc, char** argv) {
             glBindVertexArray(vao);
             glDrawArrays(GL_TRIANGLES, 0, 36);
 
-            // Model, slowly turning on the floor
-            const glm::mat4 turn = glm::rotate(glm::translate(glm::mat4(1), {0, -0.5f, 0}), float(now) * 0.4f, {0, 1, 0});
-            model.draw(lit, turn * fit);
+            if (model) { // slowly turning on the floor
+                const glm::mat4 turn = glm::rotate(glm::translate(glm::mat4(1), {0, -0.5f, 0}), float(now) * 0.4f, {0, 1, 0});
+                model->draw(lit, turn * fit);
+            }
+            if (zombie) zombie->draw(lit, physics);
 
-            if (screenshotPath && ++frame == 3) { // a few frames so the driver has settled
+            // Model shots need a few frames for the driver to settle; zombie shots wait for limbs to fly.
+            if (screenshotPath && ++frame == (zombie ? 40 : 3)) {
                 if (saveScreenshot(screenshotPath, fbw, fbh)) std::printf("Saved %s\n", screenshotPath);
                 else { std::fprintf(stderr, "Could not write %s\n", screenshotPath); exitCode = 1; }
                 break;
             }
             glfwSwapBuffers(window);
         }
-    } // Shader and Model destroyed while the GL context still exists
+    } // GL objects destroyed while the context still exists
 
     glDeleteTextures(1, &whiteTex);
     glDeleteBuffers(1, &vbo);

@@ -23,10 +23,20 @@ set(TINYGLTF_BUILD_LOADER_EXAMPLE OFF CACHE BOOL "" FORCE)
 set(TINYGLTF_INSTALL OFF CACHE BOOL "" FORCE)
 FetchContent_Declare(tinygltf GIT_REPOSITORY https://github.com/syoyo/tinygltf.git GIT_TAG v2.9.6 GIT_SHALLOW TRUE)
 
-FetchContent_MakeAvailable(glfw glm glew tinygltf)
+# Match our dynamic MSVC runtime (/MD); Jolt defaults to the static one. Skip its samples/tests/tools.
+foreach(opt USE_STATIC_MSVC_RUNTIME_LIBRARY INTERPROCEDURAL_OPTIMIZATION ENABLE_OBJECT_STREAM ENABLE_INSTALL
+            TARGET_UNIT_TESTS TARGET_HELLO_WORLD TARGET_PERFORMANCE_TEST TARGET_SAMPLES TARGET_VIEWER)
+  set(${opt} OFF CACHE BOOL "" FORCE)
+endforeach()
+# Without this Jolt exports _HAS_EXCEPTIONS=0 to us, which breaks std::exception messages in our code.
+set(CPP_EXCEPTIONS_ENABLED ON CACHE BOOL "" FORCE)
+FetchContent_Declare(JoltPhysics GIT_REPOSITORY https://github.com/jrouwe/JoltPhysics.git GIT_TAG v5.3.0 GIT_SHALLOW TRUE
+                     SOURCE_SUBDIR Build)
 
-add_executable(renderer src/main.cpp src/Shader.cpp src/Model.cpp)
-target_link_libraries(renderer PRIVATE glfw glm::glm libglew_static tinygltf)
+FetchContent_MakeAvailable(glfw glm glew tinygltf JoltPhysics)
+
+add_executable(renderer src/main.cpp src/Shader.cpp src/Model.cpp src/Physics.cpp src/Zombie.cpp)
+target_link_libraries(renderer PRIVATE glfw glm::glm libglew_static tinygltf Jolt)
 # shortcut: shaders/assets load from the source tree, switch to copying them next to the exe when packaging a release.
 target_compile_definitions(renderer PRIVATE
   SHADER_DIR="${CMAKE_SOURCE_DIR}/shaders/"

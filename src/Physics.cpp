@@ -1,0 +1,136 @@
+#include "Physics.h"
+
+#include <Jolt/Core/Factory.h>
+#include <Jolt/Core/JobSystemThreadPool.h>
+#include <Jolt/Core/TempAllocator.h>
+#include <Jolt/Physics/Body/BodyCreationSettings.h>
+#include <Jolt/Physics/Collision/CastResult.h>
+#include <Jolt/Physics/Collision/RayCast.h>
+#include <Jolt/Physics/Collision/Shape/BoxShape.h>
+#include <Jolt/Physics/PhysicsSettings.h>
+#include <Jolt/Physics/PhysicsSystem.h>
+#include <Jolt/RegisterTypes.h>
+
+#include <algorithm>
+#include <thread>
+
+namespace {
+
+namespace ObjLayer {
+constexpr JPH::ObjectLayer kStatic = 0;
+constexpr JPH::ObjectLayer kMoving = 1;
+} // namespace ObjLayer
+
+namespace BPLayer {
+constexpr JPH::BroadPhaseLayer kStatic(0);
+constexpr JPH::BroadPhaseLayer kMoving(1);
+} // namespace BPLayer
+
+JPH::Vec3 toJ(const glm::vec3& v) { return JPH::Vec3(v.x, v.y, v.z); }
+JPH::Quat toJ(const glm::quat& q) { return JPH::Quat(q.x, q.y, q.z, q.w); }
+
+} // namespace
+
+struct Physics::Layers {
+    struct BroadPhase final : JPH::BroadPhaseLayerInterface {
+        JPH::uint GetNumBroadPhaseLayers() const override { return 2; }
+        JPH::BroadPhaseLayer GetBroadPhaseLayer(JPH::ObjectLayer l) const override {
+            return l == ObjLayer::kStatic ? BPLayer::kStatic : BPLayer::kMoving;
+        }
+#if defined(JPH_EXTERNAL_PROFILE) || defined(JPH_PROFILE_ENABLED)
+        const char* GetBroadPhaseLayerName(JPH::BroadPhaseLayer l) const override {
+            return l == BPLayer::kStatic ? "static" : "moving";
+        }
+#endif
+    };
+    struct ObjectVsBroadPhase final : JPH::ObjectVsBroadPhaseLayerFilter {
+        bool ShouldCollide(JPH::ObjectLayer o, JPH::BroadPhaseLayer b) const override {
+            return o == ObjLayer::kMoving || b == BPLayer::kMoving;
+        }
+    };
+    struct ObjectPair final : JPH::ObjectLayerPairFilter {
+        bool ShouldCollide(JPH::ObjectLayer a, JPH::ObjectLayer b) const override {
+            return a == ObjLayer::kMoving || b == ObjLayer::kMoving;
+        }
+    };
+    BroadPhase broadPhase;
+    ObjectVsBroadPhase objectVsBroadPhase;
+    ObjectPair objectPair;
+};
+
+Physics::Physics() {
+    JPH::RegisterDefaultAllocator();
+    JPH::Factory::sInstance = new JPH::Factory();
+    JPH::RegisterTypes();
+
+    layers_ = std::make_unique<Layers>();
+    temp_ = std::make_unique<JPH::TempAllocatorImpl>(10 * 1024 * 1024);
+    const int threads = std::max(1, int(std::thread::hardware_concurrency()) - 1);
+    jobs_ = std::make_unique<JPH::JobSystemThreadPool>(JPH::cMaxPhysicsJobs, JPH::cMaxPhysicsBarriers, threads);
+    system_ = std::make_unique<JPH::PhysicsSystem>();
+    system_->Init(1024, 0, 1024, 1024, layers_->broadPhase, layers_->objectVsBroadPhase, layers_->objectPair);
+}
+
+Physics::~Physics() {
+    JPH::BodyIDVector ids;
+    system_->GetBodies(ids);
+    for (JPH::BodyID id : ids) remove(id);
+    system_.reset();
+    jobs_.reset();
+    temp_.reset();
+    JPH::UnregisterTypes();
+    delete JPH::Factory::sInstance;
+    JPH::Factory::sInstance = nullptr;
+}
+
+JPH::BodyInterface& Physics::bodies() const { return system_->GetBodyInterface(); }
+
+JPH::BodyID Physics::addBox(const glm::vec3& halfExtents, const glm::vec3& pos, const glm::quat& rot,
+                            JPH::EMotionType type) {
+    const float convexRadius = std::min(0.02f, glm::min(halfExtents.x, glm::min(halfExtents.y, halfExtents.z)));
+    JPH::BodyCreationSettings s(new JPH::BoxShape(toJ(halfExtents), convexRadius), JPH::RVec3(toJ(pos)), toJ(rot), type,
+                                type == JPH::EMotionType::Static ? ObjLayer::kStatic : ObjLayer::kMoving);
+    s.mAllowDynamicOrKinematic = type != JPH::EMotionType::Static;
+    s.mFriction = 0.7f;
+    s.mRestitution = 0.25f;
+    return bodies().CreateAndAddBody(
+        s, type == JPH::EMotionType::Static ? JPH::EActivation::DontActivate : JPH::EActivation::Activate);
+}
+
+void Physics::remove(JPH::BodyID id) {
+    bodies().RemoveBody(id);
+    bodies().DestroyBody(id);
+}
+
+void Physics::moveKinematic(JPH::BodyID id, const glm::vec3& pos, const glm::quat& rot, float dt) {
+    bodies().MoveKinematic(id, JPH::RVec3(toJ(pos)), toJ(rot), dt);
+}
+
+void Physics::makeDynamic(JPH::BodyID id, const glm::vec3& linearVelocity, const glm::vec3& angularVelocity) {
+    bodies().SetMotionType(id, JPH::EMotionType::Dynamic, JPH::EActivation::Activate);
+    bodies().SetLinearAndAngularVelocity(id, toJ(linearVelocity), toJ(angularVelocity));
+}
+
+void Physics::addVelocity(JPH::BodyID id, const glm::vec3& delta) {
+    bodies().SetLinearVelocity(id, bodies().GetLinearVelocity(id) + toJ(delta));
+    bodies().ActivateBody(id);
+}
+
+glm::mat4 Physics::transform(JPH::BodyID id) const {
+    const JPH::RMat44 m = bodies().GetWorldTransform(id);
+    glm::mat4 out;
+    for (int c = 0; c < 4; ++c) {
+        const JPH::Vec4 col = c < 3 ? m.GetColumn4(c) : JPH::Vec4(JPH::Vec3(m.GetTranslation()), 1.0f);
+        out[c] = glm::vec4(col.GetX(), col.GetY(), col.GetZ(), col.GetW());
+    }
+    return out;
+}
+
+std::optional<JPH::BodyID> Physics::castRay(const glm::vec3& origin, const glm::vec3& dir, float maxDist) const {
+    const JPH::RRayCast ray{JPH::RVec3(toJ(origin)), toJ(glm::normalize(dir) * maxDist)};
+    JPH::RayCastResult hit;
+    if (!system_->GetNarrowPhaseQuery().CastRay(ray, hit)) return std::nullopt;
+    return hit.mBodyID;
+}
+
+void Physics::step(float dt) { system_->Update(dt, 1, temp_.get(), jobs_.get()); }
