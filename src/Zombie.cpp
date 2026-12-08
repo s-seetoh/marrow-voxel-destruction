@@ -253,6 +253,7 @@ constexpr float kMaxBleed = 8.0f; // per zone
 constexpr float kFragmentThreshold = 60.0f; // J a round must dump into bone to shatter it
 constexpr float kWalkSpeed = 0.5f, kLimpSpeed = 0.2f;   // m/s standing; limping on one blacked-out leg
 constexpr float kCrawlSpeedPerArm = 0.12f;             // m/s per working arm when crawling
+constexpr float kBlackedArmPull = 0.4f;                // a blacked-out arm still drags the body, weakly
 constexpr float kStopDistance = 1.2f;                  // stops this far from its target
 constexpr float kTurnRate = 1.5f;                      // rad/s
 constexpr float kFallTime = 1.5f, kBlendTime = 0.5f;   // lie as a ragdoll, then blend into the crawl
@@ -554,7 +555,7 @@ glm::quat Zombie::partRotation(int part, float t) const {
 
     if (crawling_) { // body frame is lying face down: -180 degrees points an arm past the head, along the floor
         if (part == Head) return glm::angleAxis(glm::radians(-50.0f), X); // lift the face to look ahead
-        if (arm) return blacked ? glm::quat(1, 0, 0, 0) : glm::angleAxis(glm::radians(-180.0f + 18.0f * stride), X);
+        if (arm) return glm::angleAxis(glm::radians(-180.0f + (blacked ? 7.0f : 18.0f) * stride), X); // weaker paddle when blacked out
         return glm::angleAxis(glm::radians(4.0f * stride), X); // legs drag behind
     }
     switch (part) {
@@ -654,9 +655,11 @@ void Zombie::drive(Physics& physics, float time, float dt, const glm::vec3& targ
     if (walk) rootYaw_ += std::clamp(turn, -kTurnRate * dt, kTurnRate * dt);
     float speed;
     if (crawling_) {
-        int arms = 0;
-        for (int p : {ArmL, ArmR}) arms += attached_[p] && health_[p + 1].hp > 0.0f;
-        speed = kCrawlSpeedPerArm * float(arms);
+        // Every arm still attached pulls; a blacked-out one only weakly. Legs play no part in a crawl.
+        float pull = 0.0f;
+        for (int p : {ArmL, ArmR})
+            if (attached_[p]) pull += health_[p + 1].hp > 0.0f ? 1.0f : kBlackedArmPull;
+        speed = kCrawlSpeedPerArm * pull;
     } else {
         speed = health_[ZoneLegL].hp <= 0.0f || health_[ZoneLegR].hp <= 0.0f ? kLimpSpeed : kWalkSpeed;
     }

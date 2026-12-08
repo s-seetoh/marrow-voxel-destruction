@@ -229,6 +229,29 @@ int run(int argc, char** argv) {
             std::printf("7.62 into the severed leg (attached=%d, %d voxels destroyed): total health %.0f -> %.0f\n",
                         int(zombie->attached(Zombie::LegL)), legShot.voxelsDestroyed, before, total());
 
+            // Crawling without legs: both legs shot off at the hips (and, second time, both arms blacked out too),
+            // then only movement (no bleeding) for 6 s.
+            for (bool blackArms : {false, true}) {
+                zombie->reset(physics, 0.0f);
+                for (Zombie::Part leg : {Zombie::LegL, Zombie::LegR})
+                    shootAt(3, zombie->partCenter(leg, physics) + glm::vec3(0, 0.34f, 0));
+                if (blackArms)
+                    for (Zombie::Part arm : {Zombie::ArmL, Zombie::ArmR}) shootAt(0, zombie->partCenter(arm, physics)); // 9mm: enough at 10 HP
+                glm::vec3 start(0.0f);
+                float t = 0.0f;
+                for (int i = 0; i < 6 * 60; ++i, t += kStep) {
+                    zombie->drive(physics, t, kStep, {0, 0, 7}, true);
+                    physics.step(kStep);
+                    if (i == 2 * 60) start = zombie->partCenter(Zombie::Torso, physics); // fallen and settled by now
+                }
+                const glm::vec3 end = zombie->partCenter(Zombie::Torso, physics);
+                std::printf("both legs off (attached %d%d), arms %.0f/%.0f HP: crawling=%d, crawled %.2f m in 4 s%s\n",
+                            int(zombie->attached(Zombie::LegL)), int(zombie->attached(Zombie::LegR)),
+                            zombie->health(Zombie::ZoneArmL).hp, zombie->health(Zombie::ZoneArmR).hp,
+                            int(zombie->crawling()), glm::length(glm::vec2(end.x - start.x, end.z - start.z)),
+                            zombie->dead() ? "  DEAD" : "");
+            }
+
             // Debris: hits near an edge, or close together, cut pieces free.
             for (auto [label, part, cal, offset, shots] :
                  {std::tuple{"50 grazing the head", Zombie::Head, 3, glm::vec3(0.2f, 0.05f, 0), 1},
