@@ -35,7 +35,7 @@ FetchContent_Declare(JoltPhysics GIT_REPOSITORY https://github.com/jrouwe/JoltPh
 
 FetchContent_MakeAvailable(glfw glm glew tinygltf JoltPhysics)
 
-add_executable(renderer src/main.cpp src/Shader.cpp src/Model.cpp src/Physics.cpp src/Zombie.cpp)
+add_executable(renderer src/main.cpp src/Shader.cpp src/Model.cpp src/Physics.cpp src/Zombie.cpp src/ShadowMap.cpp)
 target_link_libraries(renderer PRIVATE glfw glm::glm libglew_static tinygltf Jolt)
 # shortcut: shaders/assets load from the source tree, switch to copying them next to the exe when packaging a release.
 target_compile_definitions(renderer PRIVATE

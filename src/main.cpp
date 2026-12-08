@@ -14,6 +14,7 @@
 #include "Model.h"
 #include "Physics.h"
 #include "Shader.h"
+#include "ShadowMap.h"
 #include "Zombie.h"
 
 #include <memory>
@@ -128,6 +129,9 @@ int run(int argc, char** argv) {
     int exitCode = 0;
     {
         Shader lit(SHADER_DIR "lit.vert", SHADER_DIR "lit.frag");
+        Shader depth(SHADER_DIR "depth.vert", SHADER_DIR "depth.frag");
+        ShadowMap shadowMap(2048);
+        constexpr float kShadowRadius = 7.5f; // covers the 10x10 floor at any sun angle
         std::unique_ptr<Model> model;
         glm::mat4 fit(1.0f);
         if (!modelPath.empty()) {
@@ -206,33 +210,48 @@ int run(int argc, char** argv) {
             int fbw, fbh;
             glfwGetFramebufferSize(window, &fbw, &fbh);
             if (fbw == 0 || fbh == 0) continue; // minimized
-            glViewport(0, 0, fbw, fbh);
+            // Draws everything with the given shader; used for both the shadow and the main pass.
+            auto drawScene = [&](const Shader& s) {
+                glActiveTexture(GL_TEXTURE0);
+                glBindTexture(GL_TEXTURE_2D, whiteTex);
+                s.set("uModel", glm::scale(glm::translate(glm::mat4(1), {0, -0.55f, 0}), {10, 0.1f, 10}));
+                s.set("uBaseColor", glm::vec4(0.6f, 0.6f, 0.6f, 1.0f));
+                glBindVertexArray(vao);
+                glDrawArrays(GL_TRIANGLES, 0, 36); // floor
+
+                if (model) { // slowly turning on the floor
+                    const glm::mat4 turn =
+                        glm::rotate(glm::translate(glm::mat4(1), {0, -0.5f, 0}), float(now) * 0.4f, {0, 1, 0});
+                    model->draw(s, turn * fit);
+                }
+                if (zombie) zombie->draw(s, physics);
+            };
+
+            // Sun slowly circling at a fixed height so shadows sweep across the floor.
+            const float sunAngle = 0.6f + float(now) * 0.15f;
+            const glm::vec3 lightDir = glm::normalize(glm::vec3(std::cos(sunAngle), 1.6f, std::sin(sunAngle)));
+            const glm::mat4 lightSpace = ShadowMap::lightSpace(lightDir, kShadowRadius);
+
+            shadowMap.beginDepthPass();
+            depth.use();
+            depth.set("uLightSpace", lightSpace);
+            drawScene(depth);
+            shadowMap.endDepthPass(fbw, fbh);
+
             glClearColor(0.05f, 0.06f, 0.08f, 1.0f);
             glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-
-            const glm::vec3 lightPos(3.0f * std::cos(float(now)), 4.0f, 3.0f * std::sin(float(now)));
             lit.use();
             lit.set("uView", cam.view());
             lit.set("uProj", cam.projection(float(fbw) / float(fbh)));
             lit.set("uCameraPos", cam.position);
-            lit.set("uLightPos", lightPos);
+            lit.set("uLightDir", lightDir);
             lit.set("uLightColor", glm::vec3(1.0f, 0.95f, 0.9f));
             lit.set("uShininess", 64.0f);
             lit.set("uEmissive", 0.0f);
-
-            // Floor
-            glActiveTexture(GL_TEXTURE0);
-            glBindTexture(GL_TEXTURE_2D, whiteTex);
-            lit.set("uModel", glm::scale(glm::translate(glm::mat4(1), {0, -0.55f, 0}), {10, 0.1f, 10}));
-            lit.set("uBaseColor", glm::vec4(0.6f, 0.6f, 0.6f, 1.0f));
-            glBindVertexArray(vao);
-            glDrawArrays(GL_TRIANGLES, 0, 36);
-
-            if (model) { // slowly turning on the floor
-                const glm::mat4 turn = glm::rotate(glm::translate(glm::mat4(1), {0, -0.5f, 0}), float(now) * 0.4f, {0, 1, 0});
-                model->draw(lit, turn * fit);
-            }
-            if (zombie) zombie->draw(lit, physics);
+            lit.set("uLightSpace", lightSpace);
+            lit.set("uShadowMap", 1);
+            shadowMap.bind(1);
+            drawScene(lit);
 
             // Model shots need a few frames for the driver to settle; zombie shots wait for limbs to fly.
             if (screenshotPath && ++frame == (zombie ? 40 : 3)) {

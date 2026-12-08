@@ -16,6 +16,7 @@ public:
     void set(const char* name, const glm::vec3& v) const;
     void set(const char* name, const glm::vec4& v) const;
     void set(const char* name, float f) const;
+    void set(const char* name, int i) const; // also sampler units
 
 private:
     GLuint id_ = 0;
