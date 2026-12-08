@@ -104,7 +104,7 @@ int run(int argc, char** argv) {
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
     glfwWindowHint(GLFW_SAMPLES, 4);
 
-    GLFWwindow* window = glfwCreateWindow(1280, 720, "Renderer", nullptr, nullptr);
+    GLFWwindow* window = glfwCreateWindow(1280, 720, "Marrow", nullptr, nullptr);
     if (!window) { glfwTerminate(); return 1; }
     glfwMakeContextCurrent(window);
     glfwSwapInterval(1);
@@ -248,23 +248,31 @@ int run(int argc, char** argv) {
             ImGui::SetNextWindowPos({10, 10}, ImGuiCond_FirstUseEver);
             ImGui::Begin("Debug", nullptr, ImGuiWindowFlags_AlwaysAutoResize);
             ImGui::Text("%.1f FPS (%.2f ms)", ImGui::GetIO().Framerate, 1000.0f / ImGui::GetIO().Framerate);
-            ImGui::SeparatorText("Sun");
-            ImGui::Checkbox("Orbit", &sunMoving);
-            ImGui::SliderAngle("Angle", &sunAngle, 0.0f, 360.0f);
-            ImGui::SliderFloat("Height", &sunHeight, 0.2f, 5.0f);
-            ImGui::ColorEdit3("Colour", &lightColor.x);
-            ImGui::SliderFloat("Intensity", &lightIntensity, 0.0f, 10.0f);
-            ImGui::SliderFloat("Sky light", &skyLight, 0.0f, 2.0f);
-            ImGui::SeparatorText("Materials");
-            ImGui::SliderFloat("Floor metallic", &floorMetallic, 0.0f, 1.0f);
-            ImGui::SliderFloat("Floor roughness", &floorRoughness, 0.0f, 1.0f);
-            if (zombie) ImGui::SliderFloat("Zombie roughness", &zombieRoughness, 0.0f, 1.0f);
-            ImGui::SeparatorText("Shadows");
-            ImGui::Checkbox("Enabled", &shadows);
-            ImGui::SliderFloat("Bias", &shadowBias, 0.0f, 0.01f, "%.4f");
-            if (zombie) {
-                ImGui::SeparatorText("Zombie");
-                if (ImGui::Button("Reassemble (R)")) zombie->reset(physics, simTime);
+            // One tab per tool; Lighting is the base every other tab builds on.
+            if (ImGui::BeginTabBar("Tools")) {
+                if (ImGui::BeginTabItem("Lighting")) {
+                    ImGui::SeparatorText("Sun");
+                    ImGui::Checkbox("Orbit", &sunMoving);
+                    ImGui::SliderAngle("Angle", &sunAngle, 0.0f, 360.0f);
+                    ImGui::SliderFloat("Height", &sunHeight, 0.2f, 5.0f);
+                    ImGui::ColorEdit3("Colour", &lightColor.x);
+                    ImGui::SliderFloat("Intensity", &lightIntensity, 0.0f, 10.0f);
+                    ImGui::SeparatorText("Sky");
+                    ImGui::SliderFloat("Sky light", &skyLight, 0.0f, 2.0f);
+                    ImGui::SeparatorText("Shadows");
+                    ImGui::Checkbox("Enabled", &shadows);
+                    ImGui::SliderFloat("Bias", &shadowBias, 0.0f, 0.01f, "%.4f");
+                    ImGui::SeparatorText("Floor material");
+                    ImGui::SliderFloat("Metallic", &floorMetallic, 0.0f, 1.0f);
+                    ImGui::SliderFloat("Roughness", &floorRoughness, 0.0f, 1.0f);
+                    ImGui::EndTabItem();
+                }
+                if (zombie && ImGui::BeginTabItem("Zombie")) {
+                    ImGui::SliderFloat("Roughness", &zombieRoughness, 0.0f, 1.0f);
+                    if (ImGui::Button("Reassemble (R)")) zombie->reset(physics, simTime);
+                    ImGui::EndTabItem();
+                }
+                ImGui::EndTabBar();
             }
             ImGui::End();
 

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(Renderer LANGUAGES CXX C)
+project(Marrow LANGUAGES CXX C)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -46,16 +46,16 @@ add_library(imgui STATIC
 target_include_directories(imgui PUBLIC ${imgui_SOURCE_DIR} ${imgui_SOURCE_DIR}/backends)
 target_link_libraries(imgui PUBLIC glfw)
 
-add_executable(renderer src/main.cpp src/Shader.cpp src/Model.cpp src/Physics.cpp src/Zombie.cpp src/ShadowMap.cpp)
-target_link_libraries(renderer PRIVATE glfw glm::glm libglew_static tinygltf Jolt imgui)
+add_executable(marrow src/main.cpp src/Shader.cpp src/Model.cpp src/Physics.cpp src/Zombie.cpp src/ShadowMap.cpp)
+target_link_libraries(marrow PRIVATE glfw glm::glm libglew_static tinygltf Jolt imgui)
 # shortcut: shaders/assets load from the source tree, switch to copying them next to the exe when packaging a release.
-target_compile_definitions(renderer PRIVATE
+target_compile_definitions(marrow PRIVATE
   SHADER_DIR="${CMAKE_SOURCE_DIR}/shaders/"
   ASSET_DIR="${CMAKE_SOURCE_DIR}/assets/")
 
 if(MSVC)
-  target_compile_options(renderer PRIVATE /W4 /permissive-)
-  set_property(DIRECTORY PROPERTY VS_STARTUP_PROJECT renderer)
+  target_compile_options(marrow PRIVATE /W4 /permissive-)
+  set_property(DIRECTORY PROPERTY VS_STARTUP_PROJECT marrow)
 else()
-  target_compile_options(renderer PRIVATE -Wall -Wextra)
+  target_compile_options(marrow PRIVATE -Wall -Wextra)
 endif()
