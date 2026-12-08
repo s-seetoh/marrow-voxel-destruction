@@ -5,7 +5,7 @@
 #include <Jolt/Core/TempAllocator.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
-#include <Jolt/Physics/Constraints/PointConstraint.h>
+#include <Jolt/Physics/Constraints/SwingTwistConstraint.h>
 #include <Jolt/Physics/PhysicsSettings.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 #include <Jolt/RegisterTypes.h>
@@ -131,10 +131,17 @@ glm::mat4 Physics::transform(JPH::BodyID id) const {
 }
 
 
-JPH::Constraint* Physics::addBallJoint(JPH::BodyID a, JPH::BodyID b, const glm::vec3& pivot) {
-    JPH::PointConstraintSettings s;
-    s.mSpace = JPH::EConstraintSpace::WorldSpace;
-    s.mPoint1 = s.mPoint2 = JPH::RVec3(toJ(pivot));
+JPH::Constraint* Physics::addJoint(JPH::BodyID a, JPH::BodyID b, const SwingTwistJoint& j) {
+    JPH::SwingTwistConstraintSettings s;
+    s.mSpace = JPH::EConstraintSpace::LocalToBodyCOM; // boxes: centre of mass = local origin
+    s.mPosition1 = JPH::RVec3(toJ(j.pivotA));
+    s.mPosition2 = JPH::RVec3(toJ(j.pivotB));
+    s.mTwistAxis1 = s.mTwistAxis2 = toJ(j.twistAxis);
+    s.mPlaneAxis1 = s.mPlaneAxis2 = toJ(j.planeAxis);
+    s.mNormalHalfConeAngle = j.normalCone;
+    s.mPlaneHalfConeAngle = j.planeCone;
+    s.mTwistMinAngle = j.twistMin;
+    s.mTwistMaxAngle = j.twistMax;
     JPH::TwoBodyConstraint* joint = bodies().CreateConstraint(&s, a, b);
     system_->AddConstraint(joint); // the system keeps it alive until removeJoint()
     return joint;

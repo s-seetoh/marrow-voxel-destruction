@@ -16,7 +16,16 @@ class Constraint;
 class GroupFilter;
 } // namespace JPH
 
-// Thin wrapper over Jolt: box bodies, ball joints and fixed-step simulation, in glm types.
+// A limited joint between two bodies, given in each body's local space (box centre = origin). At rest the
+// twist axis of both bodies line up; b may swing away from it by up to normalCone (towards/away from the
+// plane axis's normal) and planeCone (towards the plane axis), and twist about it within [twistMin, twistMax].
+struct SwingTwistJoint {
+    glm::vec3 pivotA, pivotB;
+    glm::vec3 twistAxis, planeAxis; // same in both bodies' local spaces at rest
+    float normalCone, planeCone, twistMin, twistMax; // radians
+};
+
+// Thin wrapper over Jolt: box bodies, ragdoll joints and fixed-step simulation, in glm types.
 class Physics {
 public:
     Physics();
@@ -33,8 +42,7 @@ public:
     void addVelocity(JPH::BodyID id, const glm::vec3& delta);
     glm::mat4 transform(JPH::BodyID id) const;
 
-    // Ball joint holding two dynamic bodies together at a world-space point (free rotation, like a ragdoll).
-    JPH::Constraint* addBallJoint(JPH::BodyID a, JPH::BodyID b, const glm::vec3& pivot);
+    JPH::Constraint* addJoint(JPH::BodyID a, JPH::BodyID b, const SwingTwistJoint& joint);
     void removeJoint(JPH::Constraint* joint);
     // Bodies whose groups the filter says not to collide pass through each other (jointed neighbours).
     // A null filter collides with everything.

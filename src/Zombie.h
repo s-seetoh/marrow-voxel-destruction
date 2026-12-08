@@ -16,7 +16,8 @@ class Shader;
 // Blocky undead character made of six voxel parts (2x2 voxels per skin pixel). Each part is filled in
 // layers: a skin shell, muscle, a skeleton modelled bone by bone, and organs. Parts are kinematic physics
 // bodies that follow an idle animation; rounds carve through their voxels and damage per-zone health. Losing a leg
-// or dying turns the body into a ragdoll: the parts go dynamic, held together by ball joints at neck, shoulders, hips.
+// or dying turns the body into a ragdoll: the parts go dynamic, held together by joints at the neck, shoulders and hips,
+// each limited to an anatomical range of swing and twist.
 class Zombie {
 public:
     enum Part { Head, Torso, ArmL, ArmR, LegL, LegR, PartCount };
@@ -105,7 +106,6 @@ private:
     bool lost(int zone) const { return zone >= ZoneArmL && !attached_[zone - 1]; } // limb shot off
     void die(Physics& physics);
     void ragdoll(Physics& physics, const glm::vec3& push); // everything still attached goes limp and falls
-    glm::vec3 pivotWorld(int part, const Physics& physics) const; // the joint a part hangs from (neck, shoulder, hip)
 
     GLuint tex_ = 0;
     std::array<std::vector<uint8_t>, PartCount> voxels_; // Layer per voxel, x fastest, then y, then z

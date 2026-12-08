@@ -663,13 +663,26 @@ void Zombie::ragdoll(Physics& physics, const glm::vec3& push) {
     fallTimer_ = 0.0f;
     for (int p = 0; p < PartCount; ++p)
         if (attached_[p]) physics.makeDynamic(bodies_[p], push, glm::vec3(0.0f));
-    for (int p = 0; p < PartCount; ++p)
-        if (p != Torso && attached_[p]) joints_[p] = physics.addBallJoint(bodies_[Torso], bodies_[p], pivotWorld(p, physics));
-}
-
-glm::vec3 Zombie::pivotWorld(int p, const Physics& physics) const {
-    const PartDef& def = kParts[p];
-    return glm::vec3(physics.transform(bodies_[p]) * glm::vec4((def.pivot - def.center) * kPx, 1.0f));
+    // Joint limits, relative to the rest pose (limbs hanging straight down, head upright), in degrees:
+    // forward/back swing, sideways swing, twist either way.
+    struct Limits {
+        float forwardBack, sideways, twist;
+    };
+    for (int p = 0; p < PartCount; ++p) {
+        if (p == Torso || !attached_[p]) continue;
+        const Limits lim = p == Head ? Limits{35, 25, 50} : (p == ArmL || p == ArmR) ? Limits{100, 70, 60} : Limits{70, 30, 20};
+        const PartDef &torso = kParts[Torso], &part = kParts[p];
+        SwingTwistJoint j;
+        j.pivotA = (part.pivot - torso.center) * kPx;
+        j.pivotB = (part.pivot - part.center) * kPx;
+        j.twistAxis = p == Head ? glm::vec3(0, 1, 0) : glm::vec3(0, -1, 0); // from the joint along the part
+        j.planeAxis = glm::vec3(0, 0, 1);                                      // forward
+        j.planeCone = glm::radians(lim.forwardBack);
+        j.normalCone = glm::radians(lim.sideways);
+        j.twistMin = -glm::radians(lim.twist);
+        j.twistMax = glm::radians(lim.twist);
+        joints_[p] = physics.addJoint(bodies_[Torso], bodies_[p], j);
+    }
 }
 
 void Zombie::bleed(Physics& physics, float dt) {
@@ -751,13 +764,15 @@ Zombie::Impact Zombie::impact(Physics& physics, const glm::vec3& a, const glm::v
 
     // Apply what the round did: bleeding first, then damage, then limbs whose bone has been shot through or that
     // took enough energy to be torn off.
+    // A limb that has already come off is just meat: it still carves and sprays, but no longer hurts the zombie.
     for (int z = 0; z < ZoneCount; ++z) {
+        if (lost(z)) continue;
         Health& h = health_[z];
         h.bleedInternal = std::min(kMaxBleed, h.bleedInternal + tally.bleed[z]);
         if (tally.skinBroken[z]) h.bleedExternal = std::min(kMaxBleed, h.bleedExternal + kWoundBleed);
     }
     for (int z = 0; z < ZoneCount; ++z)
-        if (tally.damage[z] > 0.0f) takeDamage(physics, Zone(z), tally.damage[z], false);
+        if (tally.damage[z] > 0.0f && !lost(z)) takeDamage(physics, Zone(z), tally.damage[z], false);
     const glm::vec3 push = glm::normalize(b - a) * 3.0f;
     for (int p = ArmL; p < PartCount && !dead_; ++p)
         if (attached_[p] && dirty[p] && (boneSevered(p) || tally.energy[p] >= kAmputationEnergy)) {

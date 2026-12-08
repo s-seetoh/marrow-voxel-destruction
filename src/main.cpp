@@ -193,6 +193,30 @@ int run(int argc, char** argv) {
                     std::printf("  %s %.0f", Zombie::zoneName(Zombie::Zone(z)), zombie->health(Zombie::Zone(z)).hp);
                 std::printf("%s\n", zombie->dead() ? "  DEAD" : "");
             }
+            // Shooting a limb that has already come off must not hurt the zombie.
+            zombie->reset(physics, 0.0f);
+            auto shootAt = [&](int cal, const glm::vec3& target) {
+                std::vector<Projectile> rounds{fireRound(cal, target + glm::vec3(0, 0, 3), {0, 0, -1})};
+                ShotLog log;
+                while (!rounds.empty()) {
+                    stepProjectiles(rounds, kStep, zombie.get(), physics, log, nullptr);
+                    std::erase_if(rounds, [](const Projectile& r) { return !r.alive; });
+                }
+                return log;
+            };
+            shootAt(3, zombie->partCenter(Zombie::LegL, physics)); // .50 tears the leg off
+            for (int i = 0; i < 3; ++i) physics.step(kStep);       // it is loose now, but still roughly upright
+            auto total = [&] {
+                float hp = 0.0f;
+                for (int z = 0; z < Zombie::ZoneCount; ++z) hp += zombie->health(Zombie::Zone(z)).hp;
+                return hp;
+            };
+            const float before = total();
+            // 7.62 into the severed leg, 25 cm above the .50's wound so it hits fresh tissue
+            const ShotLog legShot = shootAt(2, zombie->partCenter(Zombie::LegL, physics) + glm::vec3(0, 0.25f, 0));
+            std::printf("7.62 into the severed leg (attached=%d, %d voxels destroyed): total health %.0f -> %.0f\n",
+                        int(zombie->attached(Zombie::LegL)), legShot.voxelsDestroyed, before, total());
+
             // Bleeding out: one 7.62 through the thorax, then nothing but bleeding until it dies.
             zombie->reset(physics, 0.0f);
             {
