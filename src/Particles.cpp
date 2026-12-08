@@ -124,6 +124,16 @@ void Particles::update(float dt) {
     }
 }
 
+void Particles::collectLights(std::vector<glm::vec4>& posRadius, std::vector<glm::vec3>& colour, size_t max) const {
+    for (const Particle& p : particles_) {
+        if (posRadius.size() >= max) return;
+        if (p.kind != Flash && p.kind != Spark) continue;
+        const float fade = p.kind == Flash ? p.life / p.maxLife : std::min(1.0f, p.life / 0.2f);
+        posRadius.push_back(glm::vec4(p.pos, p.kind == Flash ? 2.5f : 0.6f));
+        colour.push_back(kLooks[p.kind].glow * (p.kind == Flash ? 0.4f : 0.08f) * fade);
+    }
+}
+
 void Particles::draw(const Shader& shader) {
     if (particles_.empty()) return;
     instances_.clear();

@@ -60,6 +60,7 @@ public:
 
     void draw(const Shader& shader, const Physics& physics) const;
     glm::vec3 partCenter(Part part, const Physics& physics) const;
+    glm::vec3 eyePosition(const Physics& physics) const; // the glowing eye, just in front of the face
     const Health& health(Zone zone) const { return health_[zone]; }
     bool attached(Part part) const { return attached_[part]; }
     bool blackedOut(Zone zone) const { return health_[zone].hp <= 0.0f; }

@@ -4,8 +4,9 @@
 #include <GL/glew.h>
 #include <vector>
 
-// HDR rendering and bloom. The scene draws into a 4x MSAA 16-bit float target; end() resolves it, builds a
-// bloom mip chain (13-tap downsample, tent upsample), then exposes, tone maps and gamma-corrects onto the window.
+// HDR post-processing. The lighting pass draws into a 16-bit float target; end() builds a bloom mip chain
+// (13-tap downsample, tent upsample), exposes, tone maps and gamma-corrects, then runs FXAA onto the window
+// (the deferred G-buffer rules out MSAA).
 class PostFx {
 public:
     PostFx();
@@ -13,10 +14,10 @@ public:
     PostFx(const PostFx&) = delete;
     PostFx& operator=(const PostFx&) = delete;
 
-    // Binds and clears the HDR target, (re)allocating it if the window size changed.
+    // Binds the HDR target, (re)allocating it if the window size changed.
     void begin(int width, int height);
-    // Resolves, blooms and composites to the default framebuffer.
-    void end(float exposure, float bloomStrength);
+    // Blooms, tone maps and anti-aliases onto the default framebuffer.
+    void end(float exposure, float bloomStrength, bool fxaa);
 
 private:
     void allocate(int width, int height);
@@ -26,10 +27,10 @@ private:
         GLuint tex;
         int w, h;
     };
-    Shader down_, up_, composite_;
+    Shader down_, up_, composite_, fxaa_;
     GLuint emptyVao_ = 0; // the fullscreen triangle needs no vertex data
-    GLuint msaaFbo_ = 0, msaaColor_ = 0, msaaDepth_ = 0;
-    GLuint resolveFbo_ = 0, hdrTex_ = 0;
+    GLuint hdrFbo_ = 0, hdrTex_ = 0;
+    GLuint ldrFbo_ = 0, ldrTex_ = 0; // tone-mapped frame, input to FXAA
     GLuint bloomFbo_ = 0;
     std::vector<Mip> bloom_;
     int width_ = 0, height_ = 0;

@@ -74,6 +74,12 @@ void Shader::set(const char* name, const glm::vec3& v) const {
 void Shader::set(const char* name, const glm::vec4& v) const {
     glUniform4fv(glGetUniformLocation(id_, name), 1, glm::value_ptr(v));
 }
+void Shader::set(const char* name, const glm::vec4* v, int count) const {
+    glUniform4fv(glGetUniformLocation(id_, name), count, glm::value_ptr(*v));
+}
+void Shader::set(const char* name, const glm::vec3* v, int count) const {
+    glUniform3fv(glGetUniformLocation(id_, name), count, glm::value_ptr(*v));
+}
 void Shader::set(const char* name, int i) const { glUniform1i(glGetUniformLocation(id_, name), i); }
 void Shader::set(const char* name, float f) const {
     glUniform1f(glGetUniformLocation(id_, name), f);

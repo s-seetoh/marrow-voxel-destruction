@@ -15,6 +15,7 @@
 
 #include "Ballistics.h"
 #include "Camera.h"
+#include "GBuffer.h"
 #include "Ibl.h"
 #include "Model.h"
 #include "Particles.h"
@@ -141,7 +142,10 @@ int run(int argc, char** argv) {
 
     int exitCode = 0;
     {
-        Shader lit(SHADER_DIR "lit.vert", SHADER_DIR "lit.frag");
+        Shader lit(SHADER_DIR "lit.vert", SHADER_DIR "gbuffer.frag"); // geometry pass: surfaces into the G-buffer
+        Shader deferredLight(SHADER_DIR "fullscreen.vert", SHADER_DIR "deferred_light.frag");
+        GBuffer gbuffer;
+        constexpr size_t kMaxPointLights = 64; // matches deferred_light.frag
         Shader depth(SHADER_DIR "depth.vert", SHADER_DIR "depth.frag");
         ShadowMap shadowMap(2048);
         Particles fx(vbo);
@@ -296,7 +300,8 @@ int run(int argc, char** argv) {
         float timeScale = 1.0f; // slow motion, so rounds can be watched in flight
         bool zombieWalks = true;
         float exposure = 1.0f, bloomStrength = 0.04f;
-        bool bloomOn = true;
+        bool bloomOn = true, fxaaOn = true, pointLightsOn = true;
+        size_t pointLightCount = 0;
 
         Camera cam;
         double lastX = 0, lastY = 0, lastTime = glfwGetTime();
@@ -405,7 +410,10 @@ int run(int argc, char** argv) {
                     ImGui::SliderFloat("Exposure", &exposure, 0.1f, 4.0f, "%.2f", ImGuiSliderFlags_Logarithmic);
                     ImGui::Checkbox("Bloom", &bloomOn);
                     ImGui::SliderFloat("Bloom strength", &bloomStrength, 0.0f, 0.2f, "%.3f");
-                    ImGui::SeparatorText("Shadows");
+                    ImGui::Checkbox("FXAA", &fxaaOn);
+                    ImGui::Checkbox("Point lights", &pointLightsOn);
+                    ImGui::SameLine();
+                    ImGui::TextDisabled("%zu active", pointLightCount);                    ImGui::SeparatorText("Shadows");
                     ImGui::Checkbox("Enabled", &shadows);
                     ImGui::SliderFloat("Bias", &shadowBias, 0.0f, 0.01f, "%.4f");
                     ImGui::SeparatorText("Materials");
@@ -528,28 +536,22 @@ int run(int argc, char** argv) {
                 shadowMap.endDepthPass(fbw, fbh);
             }
 
-            post.begin(fbw, fbh); // HDR target: everything below draws in linear light
+            // Geometry pass: every surface writes what it is made of into the G-buffer; no lighting yet.
+            const glm::mat4 view = cam.view(), proj = cam.projection(float(fbw) / float(fbh));
+            gbuffer.begin(fbw, fbh);
             lit.use();
-            lit.set("uView", cam.view());
-            lit.set("uProj", cam.projection(float(fbw) / float(fbh)));
+            lit.set("uView", view);
+            lit.set("uProj", proj);
             lit.set("uCameraPos", cam.position);
-            lit.set("uLightDir", lightDir);
+            lit.set("uLightDir", lightDir); // for the sun disc on the sky
             lit.set("uLightColor", lightColor);
             lit.set("uLightIntensity", lightIntensity);
             lit.set("uMetallicRoughnessTex", 2);
             ibl.bind(3); // env, irradiance, prefiltered, BRDF LUT on units 3-6
             lit.set("uEnvMap", 3);
-            lit.set("uIrradianceMap", 4);
-            lit.set("uPrefilterMap", 5);
-            lit.set("uBrdfLut", 6);
-            lit.set("uPrefilterMaxLod", float(Ibl::kPrefilterMips - 1));
-            lit.set("uDrawSun", int(envPath.empty()));            lit.set("uEmissive", 0.0f);
-            lit.set("uLightSpace", lightSpace);
-            lit.set("uShadowMap", 1);
-            lit.set("uShadows", int(shadows));
-            lit.set("uShadowBias", shadowBias);
             lit.set("uSkyLight", skyLight);
-            shadowMap.bind(1);
+            lit.set("uDrawSun", int(envPath.empty()));
+            lit.set("uEmissive", 0.0f);
 
             // Sky (with the sun disc): the inside of a big cube centred on the camera, drawn first
             // without depth writes so the scene covers it.
@@ -586,8 +588,54 @@ int run(int argc, char** argv) {
             }
             lit.set("uGlow", glm::vec3(0.0f));
 
-            post.end(exposure, bloomOn ? bloomStrength : 0.0f); // onto the window; the panel draws on top
+            // Point lights: the zombie's eye, every round in flight, and glowing particles (flash, sparks).
+            std::vector<glm::vec4> lightPosRadius;
+            std::vector<glm::vec3> lightColour;
+            if (pointLightsOn) {
+                if (zombie) {
+                    lightPosRadius.push_back(glm::vec4(zombie->eyePosition(physics), 0.8f));
+                    lightColour.push_back({0.25f, 0.6f, 0.5f});
+                }
+                for (const Projectile& r : rounds)
+                    if (lightPosRadius.size() < kMaxPointLights) {
+                        lightPosRadius.push_back(glm::vec4(r.pos, 2.0f));
+                        lightColour.push_back({2.0f, 0.8f, 0.2f});
+                    }
+                fx.collectLights(lightPosRadius, lightColour, kMaxPointLights);
+            }
+            pointLightCount = lightPosRadius.size();
 
+            // Lighting pass: one fullscreen triangle lights every pixel from the G-buffer, into the HDR target.
+            post.begin(fbw, fbh);
+            deferredLight.use();
+            gbuffer.bind(7); // albedo/metal, normal/rough, emission, depth on units 7-10
+            deferredLight.set("gAlbedoMetal", 7);
+            deferredLight.set("gNormalRough", 8);
+            deferredLight.set("gEmission", 9);
+            deferredLight.set("gDepth", 10);
+            deferredLight.set("uInvViewProj", glm::inverse(proj * view));
+            deferredLight.set("uCameraPos", cam.position);
+            deferredLight.set("uLightDir", lightDir);
+            deferredLight.set("uLightColor", lightColor);
+            deferredLight.set("uLightIntensity", lightIntensity);
+            shadowMap.bind(1);
+            deferredLight.set("uShadowMap", 1);
+            deferredLight.set("uLightSpace", lightSpace);
+            deferredLight.set("uShadows", int(shadows));
+            deferredLight.set("uShadowBias", shadowBias);
+            deferredLight.set("uSkyLight", skyLight);
+            deferredLight.set("uIrradianceMap", 4);
+            deferredLight.set("uPrefilterMap", 5);
+            deferredLight.set("uBrdfLut", 6);
+            deferredLight.set("uPrefilterMaxLod", float(Ibl::kPrefilterMips - 1));
+            deferredLight.set("uPointCount", int(lightPosRadius.size()));
+            if (!lightPosRadius.empty()) {
+                deferredLight.set("uPointPosRadius", lightPosRadius.data(), int(lightPosRadius.size()));
+                deferredLight.set("uPointColor", lightColour.data(), int(lightColour.size()));
+            }
+            gbuffer.drawFullscreen();
+
+            post.end(exposure, bloomOn ? bloomStrength : 0.0f, fxaaOn); // onto the window; the panel draws on top
             ImGui::Render();
             ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
 

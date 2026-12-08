@@ -22,7 +22,9 @@ public:
     void floorHit(const glm::vec3& pos, const glm::vec3& dir);                  // dust and sparks
 
     void update(float dt);
-    void draw(const Shader& shader); // expects the lit shader in use
+    void draw(const Shader& shader); // expects the G-buffer shader in use
+    // Point lights for the deferred renderer: every flash and spark particle lights its surroundings.
+    void collectLights(std::vector<glm::vec4>& posRadius, std::vector<glm::vec3>& colour, size_t max) const;
     int count() const { return int(particles_.size()); }
     void clear() { particles_.clear(); }
 

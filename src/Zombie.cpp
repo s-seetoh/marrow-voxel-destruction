@@ -1010,6 +1010,12 @@ void Zombie::draw(const Shader& shader, const Physics& physics) const {
     shader.set("uEmissive", 0.0f);
 }
 
+glm::vec3 Zombie::eyePosition(const Physics& physics) const {
+    // Voxels 2-5 across and 8-9 up on the head's front face (the eye painted in the skin), a little in front of it.
+    const glm::vec3 local((4.0f - 8.0f) * kVox, (9.0f - 8.0f) * kVox, 8.0f * kVox + 0.03f);
+    return glm::vec3(physics.transform(bodies_[Head]) * glm::vec4(local, 1.0f));
+}
+
 glm::vec3 Zombie::partCenter(Part part, const Physics& physics) const {
     return glm::vec3(physics.transform(bodies_[part])[3]);
 }
