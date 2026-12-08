@@ -37,9 +37,9 @@ public:
     void draw(const Shader& shader, const Physics& physics) const;
     glm::vec3 partCenter(Part part, const Physics& physics) const;
 
-    // Debug view: hide the front half of every part to show the layers inside.
-    void setCutaway(bool on);
-    bool cutaway() const { return cutaway_; }
+    // Debug view: hidden layers are left out of the mesh, so stripping skin and muscle shows the skeleton.
+    void setLayerVisible(Layer layer, bool visible);
+    bool layerVisible(Layer layer) const { return layerVisible_[layer]; }
 
     // Writes the built-in skin as a PNG template to paint over. Transparent pixels glow.
     static bool exportDefaultSkin(const std::string& path);
@@ -56,7 +56,7 @@ private:
     std::array<std::vector<float>, PartCount> damage_;   // energy (J) each voxel has absorbed so far
     std::array<GLuint, PartCount> vaos_{}, vbos_{};
     std::array<GLsizei, PartCount> vertexCounts_{};
-    bool cutaway_ = false;
+    std::array<bool, Organ + 1> layerVisible_{false, true, true, true, true}; // indexed by Layer; Empty never drawn
     std::array<JPH::BodyID, PartCount> bodies_{};
     std::array<bool, PartCount> attached_{};
     bool hasBodies_ = false;

@@ -301,7 +301,9 @@ int run(int argc, char** argv) {
                     ImGui::EndTabItem();
                 }
                 if (zombie && ImGui::BeginTabItem("Zombie")) {
-                    if (bool cut = zombie->cutaway(); ImGui::Checkbox("Cutaway (hide front half)", &cut)) zombie->setCutaway(cut);
+                    ImGui::SeparatorText("Show layers");
+                    for (auto [layer, label] : {std::pair{Zombie::Skin, "Skin"}, {Zombie::Muscle, "Muscle"}, {Zombie::Bone, "Bone"}, {Zombie::Organ, "Organs"}})
+                        if (bool on = zombie->layerVisible(layer); ImGui::Checkbox(label, &on)) zombie->setLayerVisible(layer, on);
                     if (ImGui::Button("Reassemble (R)")) zombie->reset(physics, simTime);
                     ImGui::EndTabItem();
                 }

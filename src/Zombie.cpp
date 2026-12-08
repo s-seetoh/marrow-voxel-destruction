@@ -153,25 +153,53 @@ const FaceBasis kBasis[FaceCount] = {
 glm::ivec3 voxelDims(int part) { return kParts[part].size * kVoxPerPx; }
 size_t voxelIndex(glm::ivec3 v, glm::ivec3 dims) { return (size_t(v.z) * dims.y + v.y) * dims.x + v.x; }
 
-// Which layer fills voxel v of a part, from its depth below the surface. +Z is the front, -Z the back.
+// Which layer fills voxel v of a part: a skin shell, a blocky skeleton modelled bone by bone, organs, and
+// muscle everywhere else. Coordinates are voxels with y up and +Z the front (the face, the chest, the toes);
+// limbs run from the hand or foot at y = 0 to the shoulder or hip at the top.
 uint8_t layerAt(int part, glm::ivec3 v, glm::ivec3 dims) {
+    const int x = v.x, y = v.y, z = v.z;
     const glm::ivec3 hi = dims - 1 - v;
-    const int depth = std::min({v.x, v.y, v.z, hi.x, hi.y, hi.z}); // voxels to the nearest surface
-    if (depth == 0) return Zombie::Skin;
-    auto centre = [&](int axis) { return v[axis] == dims[axis] / 2 - 1 || v[axis] == dims[axis] / 2; };
+    if (std::min({x, y, z, hi.x, hi.y, hi.z}) == 0) return Zombie::Skin;
+    const int depth = std::min({x, y, z, hi.x, hi.y, hi.z});   // voxels to the nearest surface
+    const int ring = std::min({x, z, hi.x, hi.z});             // same, ignoring top and bottom
+    auto in = [](int a, int lo, int hi) { return a >= lo && a <= hi; };
+    constexpr uint8_t M = Zombie::Muscle, B = Zombie::Bone, O = Zombie::Organ, E = Zombie::Empty;
+
     switch (part) {
-    case Zombie::Head: // scalp, skull, brain
-        return depth == 1 ? Zombie::Muscle : depth == 2 ? Zombie::Bone : Zombie::Organ;
-    case Zombie::Torso:
-        if (v.z == 2 && centre(0)) return Zombie::Bone; // spine, near the back
-        if (v.y >= dims.y / 2) // thorax: ribcage around the heart and lungs
-            return depth == 1 ? Zombie::Muscle : depth == 2 ? Zombie::Bone : Zombie::Organ;
-        return depth == 1 ? Zombie::Muscle : Zombie::Organ; // stomach: muscle wall around the gut
-    default: // arms and legs: muscle around a bone running the full length
-        return centre(0) && centre(2) ? Zombie::Bone : Zombie::Muscle;
+    case Zombie::Head: { // 16 x 16 x 16
+        if (in(x, 7, 8) && in(z, 5, 6) && in(y, 1, 5)) return y % 2 ? B : M; // neck vertebrae
+        const bool leftEye = in(x, 2, 5), rightEye = in(x, 10, 13);
+        if (in(y, 8, 9) && (leftEye || rightEye) && in(z, 12, 14))
+            return leftEye && z <= 13 ? O : E; // the working eyeball; the other socket is empty
+        if (y == 6 && depth >= 2) return B;    // skull base
+        if (y >= 6) return depth == 1 ? M : depth == 2 ? B : O; // scalp, cranium, brain
+        if (in(y, 2, 3) && z == 13 && in(x, 4, 11)) return B;   // teeth
+        if (in(y, 1, 2) && ring == 2 && z >= 7) return B;       // jaw
+        return M;
+    }
+    case Zombie::Torso: { // 16 x 24 x 8
+        if (in(x, 7, 8) && in(z, 1, 2) && in(y, 1, 22)) return y % 3 ? B : M; // spine: vertebrae with discs
+        if (y == 22 && z >= 5 && in(x, 2, 13)) return B;                      // collarbones
+        if (in(y, 15, 20) && z == 1 && (in(x, 2, 5) || in(x, 10, 13))) return B; // shoulder blades
+        if (in(y, 12, 20) && in(x, 7, 8) && z == 6) return B;                // sternum
+        if (in(y, 12, 20) && y % 2 == 0 && ring == 1) return B;              // ribs, muscle between them
+        if (in(y, 1, 4) && ring == 1) return B;                              // pelvis
+        if (ring >= 2 && (in(y, 12, 20) || in(y, 1, 10))) return O;          // heart and lungs; gut
+        return M;
+    }
+    default: { // arms and legs, 8 x 24 x 8
+        const bool leg = part == Zombie::LegL || part == Zombie::LegR;
+        if (in(y, 21, 22) && in(x, 2, 5) && in(z, 2, 5)) return B;             // ball joint
+        if (in(y, 13, 20) && in(x, 3, 4) && in(z, 3, 4)) return B;             // upper arm / thigh bone
+        if (in(y, 11, 12) && in(x, 2, 5) && in(z, 3, 4)) return B;             // elbow / knee
+        if (leg && in(y, 11, 12) && z == 6 && in(x, 3, 4)) return B;           // kneecap
+        if (in(y, 4, 10) && in(z, 3, 4) && (x == 2 || x == 5)) return B;       // two forearm / shin bones
+        if (y == 3 && in(x, 2, 5) && in(z, 2, 5)) return B;                    // wrist / ankle
+        if (in(y, 1, 2) && x % 2 == 0 && in(x, 2, 6) && (leg ? in(z, 2, 6) : in(z, 3, 4))) return B; // fingers / toes
+        return M;
+    }
     }
 }
-
 // Linear albedo (rgb) and roughness (a) of each layer where a cut exposes it. a = 0 means "use the skin texture".
 const glm::vec4 kLayerLook[] = {
     {0.0f, 0.0f, 0.0f, 0.0f},     // Empty
@@ -299,7 +327,7 @@ void Zombie::rebuildMesh(int p) {
     const std::vector<uint8_t>& vox = voxels_[p];
     auto inside = [&](glm::ivec3 v) { return glm::all(glm::greaterThanEqual(v, glm::ivec3(0))) && glm::all(glm::lessThan(v, dims)); };
     auto solid = [&](glm::ivec3 v) {
-        return inside(v) && !(cutaway_ && v.z >= dims.z / 2) && vox[voxelIndex(v, dims)] != Empty;
+        return inside(v) && layerVisible_[vox[voxelIndex(v, dims)]];
     };
 
     std::vector<float> mesh;
@@ -336,9 +364,9 @@ void Zombie::rebuildMesh(int p) {
     vertexCounts_[p] = GLsizei(mesh.size() / kVertexFloats);
 }
 
-void Zombie::setCutaway(bool on) {
-    if (on == cutaway_) return;
-    cutaway_ = on;
+void Zombie::setLayerVisible(Layer layer, bool visible) {
+    if (layer == Empty || layerVisible_[layer] == visible) return;
+    layerVisible_[layer] = visible;
     for (int p = 0; p < PartCount; ++p) rebuildMesh(p);
 }
 

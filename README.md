@@ -21,7 +21,7 @@ Layered voxel body destruction on top of a physically based OpenGL 4.6 renderer,
 
 - [x] Blocky zombie whose parts are kinematic [Jolt Physics](https://github.com/jrouwe/JoltPhysics) bodies following an idle animation
 - [x] Original procedurally generated pixel-art skin with an emissive glow mask, replaceable with your own PNG
-- [x] Voxel body: each skin pixel becomes 2×2 voxels, and each part is filled in layers: a skin shell, muscle, a bone core (skull, ribcage and spine, limb bones), and vital organs inside the bone (brain, heart and lungs, gut). Only exposed faces are meshed; cut faces show the layer underneath
+- [x] Voxel body: each skin pixel becomes 2×2 voxels. Under a skin shell and muscle sits a skeleton modelled bone by bone (skull with eye sockets, teeth and jaw; segmented spine; collarbones, shoulder blades, sternum, separate ribs and pelvis; upper arm and thigh bones, elbows and knees with kneecaps, paired forearm and shin bones, wrists, ankles, fingers and toes) around the organs (brain, an eyeball, heart and lungs, gut). Only exposed faces are meshed; cut faces show the layer underneath
 - [x] Per-voxel destruction: rounds walk voxel by voxel through every part they cross and carve holes, exposing muscle, bone and organs with their own materials
 - [ ] Loose chunks break off as physics debris; limbs come off
 - [x] Layer materials: each layer has its own resistance (energy a round spends to pass through) and durability (damage it takes before breaking). Bone is the strongest and shields the vital organs inside it: the brain in the head, the heart and lungs in the thorax
@@ -36,7 +36,7 @@ Layered voxel body destruction on top of a physically based OpenGL 4.6 renderer,
 - [ ] Particle effects: muzzle flash and sparks at the gun, blood splatter where rounds hit flesh, bone fragments when bone breaks, and dust and sparks when rounds hit the floor; particles are lit and fall with gravity
 ### Debug tools
 
-- [x] [Dear ImGui](https://github.com/ocornut/imgui) debug panel that scales with the window, with one tab per tool. **Lighting**: sun angle/height/colour/intensity, sky light, shadow toggle and bias, floor and model materials. **Zombie**: cutaway view that hides the front half to show the layers, reassemble
+- [x] [Dear ImGui](https://github.com/ocornut/imgui) debug panel that scales with the window, with one tab per tool. **Lighting**: sun angle/height/colour/intensity, sky light, shadow toggle and bias, floor and model materials. **Zombie**: show or hide each layer (strip skin and muscle to see the skeleton and organs), reassemble
 - [x] Ballistics tab: caliber picker, time scale for slow motion, and what the last round did (energy in/out, voxels destroyed)
 - [ ] Per-part health bars
 
