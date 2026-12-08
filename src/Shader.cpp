@@ -1,0 +1,73 @@
+#include "Shader.h"
+#include <glm/gtc/type_ptr.hpp>
+#include <fstream>
+#include <sstream>
+#include <stdexcept>
+
+namespace {
+
+std::string readFile(const std::string& path) {
+    std::ifstream in(path);
+    if (!in) throw std::runtime_error("Cannot open shader: " + path);
+    std::stringstream ss;
+    ss << in.rdbuf();
+    return ss.str();
+}
+
+GLuint compile(GLenum type, const std::string& path) {
+    const std::string src = readFile(path);
+    const char* p = src.c_str();
+    GLuint s = glCreateShader(type);
+    glShaderSource(s, 1, &p, nullptr);
+    glCompileShader(s);
+    GLint ok = 0;
+    glGetShaderiv(s, GL_COMPILE_STATUS, &ok);
+    if (!ok) {
+        char log[1024];
+        glGetShaderInfoLog(s, sizeof log, nullptr, log);
+        glDeleteShader(s);
+        throw std::runtime_error(path + ":\n" + log);
+    }
+    return s;
+}
+
+} // namespace
+
+Shader::Shader(const std::string& vertPath, const std::string& fragPath) {
+    GLuint vs = compile(GL_VERTEX_SHADER, vertPath);
+    GLuint fs = 0;
+    try {
+        fs = compile(GL_FRAGMENT_SHADER, fragPath);
+    } catch (...) {
+        glDeleteShader(vs);
+        throw;
+    }
+    id_ = glCreateProgram();
+    glAttachShader(id_, vs);
+    glAttachShader(id_, fs);
+    glLinkProgram(id_);
+    glDeleteShader(vs);
+    glDeleteShader(fs);
+    GLint ok = 0;
+    glGetProgramiv(id_, GL_LINK_STATUS, &ok);
+    if (!ok) {
+        char log[1024];
+        glGetProgramInfoLog(id_, sizeof log, nullptr, log);
+        glDeleteProgram(id_);
+        throw std::runtime_error(std::string("Link failed:\n") + log);
+    }
+}
+
+Shader::~Shader() { glDeleteProgram(id_); }
+
+void Shader::use() const { glUseProgram(id_); }
+
+void Shader::set(const char* name, const glm::mat4& m) const {
+    glUniformMatrix4fv(glGetUniformLocation(id_, name), 1, GL_FALSE, glm::value_ptr(m));
+}
+void Shader::set(const char* name, const glm::vec3& v) const {
+    glUniform3fv(glGetUniformLocation(id_, name), 1, glm::value_ptr(v));
+}
+void Shader::set(const char* name, float f) const {
+    glUniform1f(glGetUniformLocation(id_, name), f);
+}

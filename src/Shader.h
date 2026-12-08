@@ -1,0 +1,21 @@
+#pragma once
+#include <GL/glew.h>
+#include <glm/glm.hpp>
+#include <string>
+
+// Owns one linked GL program. Throws std::runtime_error with the GL log on compile/link failure.
+class Shader {
+public:
+    Shader(const std::string& vertPath, const std::string& fragPath);
+    ~Shader();
+    Shader(const Shader&) = delete;
+    Shader& operator=(const Shader&) = delete;
+
+    void use() const;
+    void set(const char* name, const glm::mat4& m) const;
+    void set(const char* name, const glm::vec3& v) const;
+    void set(const char* name, float f) const;
+
+private:
+    GLuint id_ = 0;
+};
