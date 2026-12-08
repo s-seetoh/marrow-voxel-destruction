@@ -6,10 +6,10 @@
 
 class Shader;
 
-// 1x1 white texture, bound when a surface has no base-colour texture.
+// 1x1 white texture, bound when a surface has no base-colour or metallic-roughness texture.
 GLuint makeWhiteTexture();
 
-// A glTF 2.0 scene uploaded to the GPU: meshes, base-color materials and the node hierarchy.
+// A glTF 2.0 scene uploaded to the GPU: meshes, metallic-roughness materials and the node hierarchy.
 // Throws std::runtime_error if the file cannot be loaded.
 class Model {
 public:
@@ -35,6 +35,8 @@ private:
     struct Material {
         glm::vec4 baseColor{1.0f};
         GLuint baseColorTex = 0;   // 0 = use the white fallback
+        float metallic = 1.0f, roughness = 1.0f; // glTF defaults
+        GLuint metallicRoughnessTex = 0;         // G = roughness, B = metallic; 0 = white fallback
         bool doubleSided = false;
     };
     struct DrawCall {

@@ -46,19 +46,20 @@ glm::mat4 localTransform(const tinygltf::Node& n) {
     return t;
 }
 
-GLuint uploadTexture(const tinygltf::Model& m, const tinygltf::Texture& tex) {
+GLuint uploadTexture(const tinygltf::Model& m, const tinygltf::Texture& tex, bool srgb) {
     if (tex.source < 0 || size_t(tex.source) >= m.images.size()) return 0;
     const tinygltf::Image& img = m.images[tex.source];
     if (img.image.empty() || img.bits != 8) return 0; // shortcut: 16-bit images fall back to white
     static const GLenum formats[] = {GL_RED, GL_RG, GL_RGB, GL_RGBA};
-    static const GLenum internal[] = {GL_R8, GL_RG8, GL_SRGB8, GL_SRGB8_ALPHA8};
+    static const GLenum srgbFormats[] = {GL_R8, GL_RG8, GL_SRGB8, GL_SRGB8_ALPHA8};
+    static const GLenum linearFormats[] = {GL_R8, GL_RG8, GL_RGB8, GL_RGBA8};
+    const GLenum* internal = srgb ? srgbFormats : linearFormats;
     if (img.component < 1 || img.component > 4) return 0;
 
     GLuint id;
     glGenTextures(1, &id);
     glBindTexture(GL_TEXTURE_2D, id);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-    // shortcut: every texture is treated as sRGB colour because only base colour is used; split when normal/MR maps arrive.
     glTexImage2D(GL_TEXTURE_2D, 0, internal[img.component - 1], img.width, img.height, 0,
                  formats[img.component - 1], GL_UNSIGNED_BYTE, img.image.data());
     glGenerateMipmap(GL_TEXTURE_2D);
@@ -112,15 +113,24 @@ Model::Model(const std::string& path) {
         buffers_.push_back(id);
     }
 
-    for (const tinygltf::Texture& t : m.textures) textures_.push_back(uploadTexture(m, t));
+    // Colour textures are sRGB; data textures (metallic-roughness) must stay linear.
+    std::vector<bool> linear(m.textures.size(), false);
+    for (const tinygltf::Material& mat : m.materials) {
+        const int i = mat.pbrMetallicRoughness.metallicRoughnessTexture.index;
+        if (i >= 0 && size_t(i) < linear.size()) linear[i] = true;
+    }
+    for (size_t i = 0; i < m.textures.size(); ++i) textures_.push_back(uploadTexture(m, m.textures[i], !linear[i]));
 
+    auto texture = [&](int i) { return i >= 0 && size_t(i) < textures_.size() ? textures_[i] : 0u; };
     for (const tinygltf::Material& mat : m.materials) {
         Material out;
         const auto& pbr = mat.pbrMetallicRoughness;
         if (pbr.baseColorFactor.size() == 4) out.baseColor = glm::vec4(glm::make_vec4(pbr.baseColorFactor.data()));
         // shortcut: assumes TEXCOORD_0 for every texture (texCoord ignored).
-        if (pbr.baseColorTexture.index >= 0 && size_t(pbr.baseColorTexture.index) < textures_.size())
-            out.baseColorTex = textures_[pbr.baseColorTexture.index];
+        out.baseColorTex = texture(pbr.baseColorTexture.index);
+        out.metallic = float(pbr.metallicFactor);
+        out.roughness = float(pbr.roughnessFactor);
+        out.metallicRoughnessTex = texture(pbr.metallicRoughnessTexture.index);
         out.doubleSided = mat.doubleSided;
         materials_.push_back(out);
     }
@@ -216,6 +226,11 @@ void Model::draw(const Shader& shader, const glm::mat4& transform) const {
 
         shader.set("uModel", transform * d.world);
         shader.set("uBaseColor", mat ? mat->baseColor : glm::vec4(1.0f));
+        shader.set("uMetallic", mat ? mat->metallic : 1.0f);
+        shader.set("uRoughness", mat ? mat->roughness : 1.0f);
+        glActiveTexture(GL_TEXTURE2);
+        glBindTexture(GL_TEXTURE_2D, mat && mat->metallicRoughnessTex ? mat->metallicRoughnessTex : whiteTex_);
+        glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, mat && mat->baseColorTex ? mat->baseColorTex : whiteTex_);
         if (mat && mat->doubleSided) glDisable(GL_CULL_FACE);
 

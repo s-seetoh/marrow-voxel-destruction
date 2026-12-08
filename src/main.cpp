@@ -172,9 +172,10 @@ int run(int argc, char** argv) {
         int frame = 0;
 
         // Tweakable from the debug panel.
-        float sunAngle = 5.2f, sunHeight = 0.7f, ambient = 0.12f, shadowBias = 0.0015f;
+        float sunAngle = 5.2f, sunHeight = 0.33f, skyLight = 1.0f, shadowBias = 0.0015f;
         bool sunMoving = true, shadows = true;
         glm::vec3 lightColor(1.0f, 0.95f, 0.9f);
+        float lightIntensity = 3.5f, floorMetallic = 0.0f, floorRoughness = 0.5f, zombieRoughness = 0.85f;
 
         while (!glfwWindowShouldClose(window)) {
             // Screenshot mode uses fixed time steps so the image is reproducible.
@@ -252,7 +253,12 @@ int run(int argc, char** argv) {
             ImGui::SliderAngle("Angle", &sunAngle, 0.0f, 360.0f);
             ImGui::SliderFloat("Height", &sunHeight, 0.2f, 5.0f);
             ImGui::ColorEdit3("Colour", &lightColor.x);
-            ImGui::SliderFloat("Ambient", &ambient, 0.0f, 0.5f);
+            ImGui::SliderFloat("Intensity", &lightIntensity, 0.0f, 10.0f);
+            ImGui::SliderFloat("Sky light", &skyLight, 0.0f, 2.0f);
+            ImGui::SeparatorText("Materials");
+            ImGui::SliderFloat("Floor metallic", &floorMetallic, 0.0f, 1.0f);
+            ImGui::SliderFloat("Floor roughness", &floorRoughness, 0.0f, 1.0f);
+            if (zombie) ImGui::SliderFloat("Zombie roughness", &zombieRoughness, 0.0f, 1.0f);
             ImGui::SeparatorText("Shadows");
             ImGui::Checkbox("Enabled", &shadows);
             ImGui::SliderFloat("Bias", &shadowBias, 0.0f, 0.01f, "%.4f");
@@ -267,10 +273,14 @@ int run(int argc, char** argv) {
             if (fbw == 0 || fbh == 0) { ImGui::EndFrame(); continue; } // minimized
             // Draws everything with the given shader; used for both the shadow and the main pass.
             auto drawScene = [&](const Shader& s) {
+                glActiveTexture(GL_TEXTURE2); // metallic-roughness: white = use the factors as-is
+                glBindTexture(GL_TEXTURE_2D, whiteTex);
                 glActiveTexture(GL_TEXTURE0);
                 glBindTexture(GL_TEXTURE_2D, whiteTex);
                 s.set("uModel", glm::scale(glm::translate(glm::mat4(1), {0, -0.55f, 0}), {10, 0.1f, 10}));
                 s.set("uBaseColor", glm::vec4(0.6f, 0.6f, 0.6f, 1.0f));
+                s.set("uMetallic", floorMetallic);
+                s.set("uRoughness", floorRoughness);
                 glBindVertexArray(vao);
                 glDrawArrays(GL_TRIANGLES, 0, 36); // floor
 
@@ -279,7 +289,11 @@ int run(int argc, char** argv) {
                         glm::rotate(glm::translate(glm::mat4(1), {0, -0.5f, 0}), float(now) * 0.4f, {0, 1, 0});
                     model->draw(s, turn * fit);
                 }
-                if (zombie) zombie->draw(s, physics);
+                if (zombie) {
+                    s.set("uMetallic", 0.0f);
+                    s.set("uRoughness", zombieRoughness);
+                    zombie->draw(s, physics);
+                }
             };
 
             // Sun slowly circling at a fixed height so shadows sweep across the floor.
@@ -303,23 +317,28 @@ int run(int argc, char** argv) {
             lit.set("uCameraPos", cam.position);
             lit.set("uLightDir", lightDir);
             lit.set("uLightColor", lightColor);
-            lit.set("uShininess", 64.0f);
+            lit.set("uLightIntensity", lightIntensity);
+            lit.set("uMetallicRoughnessTex", 2);
             lit.set("uEmissive", 0.0f);
             lit.set("uLightSpace", lightSpace);
             lit.set("uShadowMap", 1);
             lit.set("uShadows", int(shadows));
             lit.set("uShadowBias", shadowBias);
-            lit.set("uAmbient", ambient);
+            lit.set("uSkyLight", skyLight);
             shadowMap.bind(1);
-            drawScene(lit);
 
-            // The sun itself: a flat-coloured block out along the light direction. Drawn after the
-            // shadow pass so it casts no shadow.
-            lit.set("uUnlit", 1);
-            lit.set("uModel", glm::scale(glm::translate(glm::mat4(1), lightDir * 8.0f), glm::vec3(0.6f)));
+            // Sky (with the sun disc): the inside of a big cube centred on the camera, drawn first
+            // without depth writes so the scene covers it.
+            lit.set("uSky", 1);
+            lit.set("uModel", glm::scale(glm::translate(glm::mat4(1), cam.position), glm::vec3(50.0f)));
+            glCullFace(GL_FRONT);
+            glDepthMask(GL_FALSE);
             glBindVertexArray(vao);
             glDrawArrays(GL_TRIANGLES, 0, 36);
-            lit.set("uUnlit", 0);
+            glDepthMask(GL_TRUE);
+            glCullFace(GL_BACK);
+            lit.set("uSky", 0);
+            drawScene(lit);
 
             ImGui::Render();
             ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
