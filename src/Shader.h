@@ -13,6 +13,7 @@ public:
 
     void use() const;
     void set(const char* name, const glm::mat4& m) const;
+    void set(const char* name, const glm::vec2& v) const;
     void set(const char* name, const glm::vec3& v) const;
     void set(const char* name, const glm::vec4& v) const;
     void set(const char* name, float f) const;

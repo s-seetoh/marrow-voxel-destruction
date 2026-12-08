@@ -70,16 +70,11 @@ vec3 sunDisc(vec3 d) {
     float cosA = dot(d, normalize(uLightDir));
     return uLightColor * uLightIntensity * (smoothstep(0.99965, 0.99975, cosA) * 20.0 + pow(max(cosA, 0.0), 400.0) * 0.6);
 }
-// ACES filmic curve (Narkowicz fit): maps HDR light values into 0..1 without hard clipping.
-vec3 tonemapACES(vec3 x) {
-    return clamp(x * (2.51 * x + 0.03) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
-}
 
 void main() {
     if (uSky) {
         vec3 d = normalize(vWorldPos - uCameraPos);
-        vec3 c = tonemapACES(uSkyLight * texture(uEnvMap, d).rgb + (uDrawSun ? sunDisc(d) : vec3(0.0)));
-        fragColor = vec4(pow(c, vec3(1.0 / 2.2)), 1.0);
+        fragColor = vec4(uSkyLight * texture(uEnvMap, d).rgb + (uDrawSun ? sunDisc(d) : vec3(0.0)), 1.0);
         return;
     }
     vec3 n = normalize(vNormal);
@@ -113,6 +108,6 @@ void main() {
     vec3 ambient = uSkyLight * (envDiffuse + envSpec);
     vec3 emissive = layer ? vec3(0.0) : uEmissive * (1.0 - texel.a) * texel.rgb * 3.0;
 
-    vec3 color = tonemapACES(ambient + shadow * direct + emissive + uGlow + vGlow);
-    fragColor = vec4(pow(color, vec3(1.0 / 2.2)), 1.0); // gamma correct
+    // Linear HDR out; PostFx adds bloom, then exposes, tone maps and gamma-corrects the whole frame.
+    fragColor = vec4(ambient + shadow * direct + emissive + uGlow + vGlow, 1.0);
 }

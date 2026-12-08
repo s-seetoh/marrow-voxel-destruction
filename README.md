@@ -8,14 +8,14 @@ Layered voxel body destruction on top of a physically based OpenGL 4.6 renderer,
 
 ### Lighting and rendering (the base)
 
-- [x] Fly camera, gamma correction, MSAA
+- [x] Fly camera, gamma correction, 4x MSAA
 - [x] glTF 2.0 model loading (`.gltf` / `.glb`): node hierarchy, base-colour and metallic-roughness textures and factors, sRGB colour / linear data textures, bounds-checked against malformed files
 - [x] Shadow mapping: directional sun with a 2048² depth map, slope-scaled bias and 3×3 hardware PCF for soft edges
 - [x] PBR: Cook-Torrance BRDF (GGX, Smith, Schlick Fresnel), glTF metallic-roughness factors and textures, ACES tone mapping
 - [x] Procedural sky with a sun disc. The sky (without the sun, which is the shadow-casting light) is baked into the environment for image-based lighting
 - [x] Image-based lighting (split-sum): the environment is baked into a cubemap, then on the GPU into a diffuse irradiance map, a GGX-prefiltered specular map with one roughness per mip, and the environment BRDF lookup table. Load any equirectangular `.hdr` with `--env`, or use the built-in procedural sky
 - [ ] Deferred shading
-- [ ] HDR and bloom
+- [x] HDR and bloom: the scene renders into a 4x MSAA 16-bit float target, which is resolved and run through a bloom mip chain (13-tap downsample with a Karis average on the first pass, tent-filter upsample; Jimenez, SIGGRAPH 2014). The composite pass mixes in the bloom, applies exposure, ACES tone mapping and gamma, so the sun, tracers, sparks, muzzle flash and the zombie's eye glow
 
 ### Body destruction
 
@@ -38,7 +38,7 @@ Layered voxel body destruction on top of a physically based OpenGL 4.6 renderer,
 - [x] Particle effects: muzzle flash and sparks at the gun, blood that sprays from entry and exit wounds and splatters on the floor, bone chips that bounce, and dust and sparks where rounds hit the floor. Particles are small voxel cubes, simulated on the CPU and drawn in one instanced call through the PBR shader, so they are lit and shadowed like everything else
 ### Debug tools
 
-- [x] [Dear ImGui](https://github.com/ocornut/imgui) debug panel that scales with the window, with one tab per tool. **Lighting**: sun angle/height/colour/intensity, sky light, shadow toggle and bias, floor and model materials. **Ballistics**: caliber, time scale, last hit (energy, voxels, fragments, debris chunks), particle count. **Zombie**: walk toward camera on/off, show or hide each layer (strip skin and muscle to see the skeleton and organs), reassemble. A health overlay in the top-right corner shows each zone's health, bleed rate, and blacked-out or lost parts, and whether the zombie is down, dead or bled out
+- [x] [Dear ImGui](https://github.com/ocornut/imgui) debug panel that scales with the window, with one tab per tool. **Lighting**: sun angle/height/colour/intensity, sky light, exposure and bloom, shadow toggle and bias, floor and model materials. **Ballistics**: caliber, time scale, last hit (energy, voxels, fragments, debris chunks), particle count. **Zombie**: walk toward camera on/off, show or hide each layer (strip skin and muscle to see the skeleton and organs), reassemble. A health overlay in the top-right corner shows each zone's health, bleed rate, and blacked-out or lost parts, and whether the zombie is down, dead or bled out
 - [x] Ballistics tab: caliber picker, time scale for slow motion, and what the last round did (energy in/out, voxels destroyed)
 
 ## Build

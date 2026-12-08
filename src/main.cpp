@@ -18,6 +18,7 @@
 #include "Ibl.h"
 #include "Model.h"
 #include "Particles.h"
+#include "PostFx.h"
 #include "Physics.h"
 #include "Shader.h"
 #include "ShadowMap.h"
@@ -97,7 +98,7 @@ int run(int argc, char** argv) {
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
     glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 6);
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
-    glfwWindowHint(GLFW_SAMPLES, 4);
+
 
     GLFWwindow* window = glfwCreateWindow(1280, 720, "Marrow", nullptr, nullptr);
     if (!window) { glfwTerminate(); return 1; }
@@ -144,6 +145,7 @@ int run(int argc, char** argv) {
         Shader depth(SHADER_DIR "depth.vert", SHADER_DIR "depth.frag");
         ShadowMap shadowMap(2048);
         Particles fx(vbo);
+        PostFx post; // MSAA happens in its HDR target, so the window itself needs none
         const Ibl ibl(envPath, vao); // bakes once; restores depth test and culling
         {
             int w, h;
@@ -270,6 +272,8 @@ int run(int argc, char** argv) {
         int caliber = 0;
         float timeScale = 1.0f; // slow motion, so rounds can be watched in flight
         bool zombieWalks = true;
+        float exposure = 1.0f, bloomStrength = 0.04f;
+        bool bloomOn = true;
 
         Camera cam;
         double lastX = 0, lastY = 0, lastTime = glfwGetTime();
@@ -374,6 +378,10 @@ int run(int argc, char** argv) {
                     ImGui::SeparatorText("Environment");
                     ImGui::TextDisabled("%s", ibl.source().c_str());
                     ImGui::SliderFloat("Sky light", &skyLight, 0.0f, 2.0f);
+                    ImGui::SeparatorText("Post");
+                    ImGui::SliderFloat("Exposure", &exposure, 0.1f, 4.0f, "%.2f", ImGuiSliderFlags_Logarithmic);
+                    ImGui::Checkbox("Bloom", &bloomOn);
+                    ImGui::SliderFloat("Bloom strength", &bloomStrength, 0.0f, 0.2f, "%.3f");
                     ImGui::SeparatorText("Shadows");
                     ImGui::Checkbox("Enabled", &shadows);
                     ImGui::SliderFloat("Bias", &shadowBias, 0.0f, 0.01f, "%.4f");
@@ -497,8 +505,7 @@ int run(int argc, char** argv) {
                 shadowMap.endDepthPass(fbw, fbh);
             }
 
-            glClearColor(0.05f, 0.06f, 0.08f, 1.0f);
-            glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+            post.begin(fbw, fbh); // HDR target: everything below draws in linear light
             lit.use();
             lit.set("uView", cam.view());
             lit.set("uProj", cam.projection(float(fbw) / float(fbh)));
@@ -555,6 +562,8 @@ int run(int argc, char** argv) {
                 glDrawArrays(GL_TRIANGLES, 0, 36);
             }
             lit.set("uGlow", glm::vec3(0.0f));
+
+            post.end(exposure, bloomOn ? bloomStrength : 0.0f); // onto the window; the panel draws on top
 
             ImGui::Render();
             ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());

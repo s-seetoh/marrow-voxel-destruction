@@ -125,7 +125,7 @@ Ibl::Ibl(const std::string& hdrPath, GLuint cubeVao) {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     {
-        Shader s(SHADER_DIR "ibl_brdf.vert", SHADER_DIR "ibl_brdf.frag");
+        Shader s(SHADER_DIR "fullscreen.vert", SHADER_DIR "ibl_brdf.frag");
         s.use();
         glBindFramebuffer(GL_FRAMEBUFFER, fbo);
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, brdfLut_, 0);
