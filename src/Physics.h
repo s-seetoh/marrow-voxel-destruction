@@ -23,6 +23,7 @@ struct SwingTwistJoint {
     glm::vec3 pivotA, pivotB;
     glm::vec3 twistAxis, planeAxis; // same in both bodies' local spaces at rest
     float normalCone, planeCone, twistMin, twistMax; // radians
+    float restBend = 0.0f; // radians: b's rest pose is swung this far towards the plane axis (a bent elbow)
 };
 
 // Thin wrapper over Jolt: box bodies, ragdoll joints and fixed-step simulation, in glm types.

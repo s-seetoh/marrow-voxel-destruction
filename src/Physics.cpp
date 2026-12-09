@@ -136,8 +136,12 @@ JPH::Constraint* Physics::addJoint(JPH::BodyID a, JPH::BodyID b, const SwingTwis
     s.mSpace = JPH::EConstraintSpace::LocalToBodyCOM; // boxes: centre of mass = local origin
     s.mPosition1 = JPH::RVec3(toJ(j.pivotA));
     s.mPosition2 = JPH::RVec3(toJ(j.pivotB));
-    s.mTwistAxis1 = s.mTwistAxis2 = toJ(j.twistAxis);
-    s.mPlaneAxis1 = s.mPlaneAxis2 = toJ(j.planeAxis);
+    // Bending a's frame lets an asymmetric range (an elbow) sit inside Jolt's symmetric swing cone.
+    const glm::quat bend = glm::angleAxis(j.restBend, glm::cross(j.twistAxis, j.planeAxis));
+    s.mTwistAxis1 = toJ(bend * j.twistAxis);
+    s.mPlaneAxis1 = toJ(bend * j.planeAxis);
+    s.mTwistAxis2 = toJ(j.twistAxis);
+    s.mPlaneAxis2 = toJ(j.planeAxis);
     s.mNormalHalfConeAngle = j.normalCone;
     s.mPlaneHalfConeAngle = j.planeCone;
     s.mTwistMinAngle = j.twistMin;

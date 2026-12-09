@@ -111,7 +111,7 @@ Each body part is a voxel grid filled with four materials, plus a skeleton shape
 | Bone | 150 J | 15% | 400 J | ×1.5 |
 | Organ | 25 J | 4% | 40 J | ×3.0 |
 
-A round loses `max(min loss, energy × drag)` in every voxel it passes, so fast, heavy rounds dump more energy per voxel. That energy also blows out a wound cavity whose size grows with the energy deposited. After each hit every part is flood-filled into connected pieces: the piece still joined at the neck, shoulder or hip stays, larger loose pieces fly off as their own physics bodies, and small bits spray as particles.
+A round loses `max(min loss, energy × drag)` in every voxel it passes, so fast, heavy rounds dump more energy per voxel. That energy also blows out a wound cavity whose size grows with the energy deposited. After each hit every part is flood-filled into connected pieces: the piece still joined at the neck, shoulder, elbow or hip stays, larger loose pieces fly off as their own physics bodies, and small bits spray as particles.
 
 ### Ballistics
 

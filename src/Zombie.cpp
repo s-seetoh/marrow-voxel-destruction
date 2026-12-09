@@ -25,16 +25,37 @@ struct PartDef {
     glm::vec3 center; // pixels, character space (y up, +Z forward)
     glm::vec3 pivot;  // joint the part rotates around
     int atlasRow;     // each part owns one horizontal strip of the skin
+    // An arm is split at the elbow but keeps one whole-arm skin strip (and skeleton): skin is the size that
+    // strip is laid out for, skinY the pixel row where this part's side faces start in it.
+    glm::ivec3 skin;
+    int skinY;
 };
 
 const PartDef kParts[Zombie::PartCount] = {
-    {{8, 8, 8}, {0, 28, 0}, {0, 24, 0}, 0},     // Head
-    {{8, 12, 4}, {0, 18, 0}, {0, 12, 0}, 8},    // Torso
-    {{4, 12, 4}, {-6, 18, 0}, {-6, 22, 0}, 20}, // ArmL
-    {{4, 12, 4}, {6, 18, 0}, {6, 22, 0}, 32},   // ArmR
-    {{4, 12, 4}, {-2, 6, 0}, {-2, 12, 0}, 44},  // LegL
-    {{4, 12, 4}, {2, 6, 0}, {2, 12, 0}, 56},    // LegR
+    {{8, 8, 8}, {0, 28, 0}, {0, 24, 0}, 0, {8, 8, 8}, 0},      // Head
+    {{8, 12, 4}, {0, 18, 0}, {0, 12, 0}, 8, {8, 12, 4}, 0},    // Torso
+    {{4, 6, 4}, {-6, 21, 0}, {-6, 22, 0}, 20, {4, 12, 4}, 0},  // ArmL (upper arm)
+    {{4, 6, 4}, {6, 21, 0}, {6, 22, 0}, 32, {4, 12, 4}, 0},    // ArmR
+    {{4, 6, 4}, {-2, 9, 0}, {-2, 12, 0}, 44, {4, 12, 4}, 0},   // LegL (thigh)
+    {{4, 6, 4}, {2, 9, 0}, {2, 12, 0}, 56, {4, 12, 4}, 0},     // LegR
+    {{4, 6, 4}, {-6, 15, 0}, {-6, 18, 0}, 20, {4, 12, 4}, 6},  // ForearmL, hinged at the elbow
+    {{4, 6, 4}, {6, 15, 0}, {6, 18, 0}, 32, {4, 12, 4}, 6},    // ForearmR
+    {{4, 6, 4}, {-2, 3, 0}, {-2, 6, 0}, 44, {4, 12, 4}, 6},    // ShinL, hinged at the knee
+    {{4, 6, 4}, {2, 3, 0}, {2, 6, 0}, 56, {4, 12, 4}, 6},      // ShinR
 };
+// The upper arm or thigh a forearm or shin hangs from (and whose health zone it shares); else the part itself.
+int limbOf(int p) {
+    switch (p) {
+    case Zombie::ForearmL: return Zombie::ArmL;
+    case Zombie::ForearmR: return Zombie::ArmR;
+    case Zombie::ShinL: return Zombie::LegL;
+    case Zombie::ShinR: return Zombie::LegR;
+    default: return p;
+    }
+}
+bool isLower(int p) { return limbOf(p) != p; } // forearm or shin
+int lowerOf(int p) { return p == Zombie::ArmL ? Zombie::ForearmL : p == Zombie::ArmR ? Zombie::ForearmR : p == Zombie::LegL ? Zombie::ShinL : Zombie::ShinR; }
+bool isLegPart(int p) { return limbOf(p) == Zombie::LegL || limbOf(p) == Zombie::LegR; }
 
 // Faces sit side by side in a part's strip: front, back, left, right, top, bottom.
 glm::ivec2 faceSize(Face f, glm::ivec3 s) {
@@ -112,9 +133,10 @@ Px paint(int part, Face f, int x, int y) {
 std::vector<uint8_t> makeDefaultSkin() {
     std::vector<uint8_t> rgba(kAtlasW * kAtlasH * 4, 0);
     for (int p = 0; p < Zombie::PartCount; ++p) {
+        if (isLower(p)) continue; // painted with its upper arm's or thigh's strip
         const PartDef& def = kParts[p];
         for (int f = 0; f < FaceCount; ++f) {
-            const glm::ivec2 fs = faceSize(Face(f), def.size);
+            const glm::ivec2 fs = faceSize(Face(f), def.skin);
             for (int y = 0; y < fs.y; ++y)
                 for (int x = 0; x < fs.x; ++x) {
                     const Px px = paint(p, Face(f), x, y);
@@ -123,7 +145,7 @@ std::vector<uint8_t> makeDefaultSkin() {
                     h = (h ^ (h >> 13)) * 0x5bd1e995u;
                     const float jitter = px.glow ? 1.0f : 0.88f + 0.2f * float((h >> 8) & 255) / 255.0f;
                     const glm::vec3 c = glm::clamp(px.c * jitter, 0.0f, 255.0f);
-                    uint8_t* out = &rgba[((def.atlasRow + y) * kAtlasW + faceOffset(Face(f), def.size) + x) * 4];
+                    uint8_t* out = &rgba[((def.atlasRow + y) * kAtlasW + faceOffset(Face(f), def.skin) + x) * 4];
                     out[0] = uint8_t(c.r);
                     out[1] = uint8_t(c.g);
                     out[2] = uint8_t(c.b);
@@ -157,10 +179,15 @@ size_t voxelIndex(glm::ivec3 v, glm::ivec3 dims) { return (size_t(v.z) * dims.y 
 // Which layer fills voxel v of a part: a skin shell, a blocky skeleton modelled bone by bone, organs, and
 // muscle everywhere else. Coordinates are voxels with y up and +Z the front (the face, the chest, the toes);
 // limbs run from the hand or foot at y = 0 to the shoulder or hip at the top.
-uint8_t layerAt(int part, glm::ivec3 v, glm::ivec3 dims) {
+uint8_t layerAt(int part, glm::ivec3 v) {
+    const PartDef& def = kParts[part];
+    const glm::ivec3 outer = voxelDims(part) - 1 - v;
+    if (std::min({v.x, v.y, v.z, outer.x, outer.y, outer.z}) == 0) return Zombie::Skin; // the elbow ends get skin too
+    // Half an arm is laid out as its stretch of the whole arm.
+    const glm::ivec3 dims = def.skin * kVoxPerPx;
+    v.y += (def.skin.y - def.size.y - def.skinY) * kVoxPerPx;
     const int x = v.x, y = v.y, z = v.z;
     const glm::ivec3 hi = dims - 1 - v;
-    if (std::min({x, y, z, hi.x, hi.y, hi.z}) == 0) return Zombie::Skin;
     const int depth = std::min({x, y, z, hi.x, hi.y, hi.z});   // voxels to the nearest surface
     const int ring = std::min({x, z, hi.x, hi.z});             // same, ignoring top and bottom
     auto in = [](int a, int lo, int hi) { return a >= lo && a <= hi; };
@@ -189,7 +216,7 @@ uint8_t layerAt(int part, glm::ivec3 v, glm::ivec3 dims) {
         return M;
     }
     default: { // arms and legs, 8 x 24 x 8
-        const bool leg = part == Zombie::LegL || part == Zombie::LegR;
+        const bool leg = isLegPart(part);
         if (in(y, 21, 22) && in(x, 2, 5) && in(z, 2, 5)) return B;             // ball joint
         if (in(y, 13, 20) && in(x, 3, 4) && in(z, 3, 4)) return B;             // upper arm / thigh bone
         if (in(y, 11, 12) && in(x, 2, 5) && in(z, 3, 4)) return B;             // elbow / knee
@@ -265,7 +292,7 @@ Zombie::Zone zoneOf(int part, glm::ivec3 v) {
     switch (part) {
     case Zombie::Head: return Zombie::ZoneHead;
     case Zombie::Torso: return v.y >= 11 ? Zombie::ZoneThorax : Zombie::ZoneStomach;
-    default: return Zombie::Zone(part + 1); // ArmL..LegR line up with ZoneArmL..ZoneLegR
+    default: return Zombie::Zone(limbOf(part) + 1); // ArmL..LegR line up with ZoneArmL..ZoneLegR
     }
 }
 constexpr float kCavityScale = 0.6f; // wound radius in voxels per sqrt(deposited J / 40)
@@ -330,7 +357,7 @@ void Zombie::fillVoxels() {
         damage_[p].assign(voxels_[p].size(), 0.0f);
         for (int z = 0; z < dims.z; ++z)
             for (int y = 0; y < dims.y; ++y)
-                for (int x = 0; x < dims.x; ++x) voxels_[p][voxelIndex({x, y, z}, dims)] = layerAt(p, {x, y, z}, dims);
+                for (int x = 0; x < dims.x; ++x) voxels_[p][voxelIndex({x, y, z}, dims)] = layerAt(p, {x, y, z});
     }
 }
 
@@ -379,7 +406,10 @@ std::vector<float> Zombie::meshVoxels(int p, const std::vector<uint8_t>& vox) co
                     // Voxel position on the face as seen from outside: column from the left, row from the top.
                     const int col = b.r[b.rAxis] > 0 ? v[b.rAxis] : dims[b.rAxis] - 1 - v[b.rAxis];
                     const int row = b.u[b.uAxis] > 0 ? dims[b.uAxis] - 1 - v[b.uAxis] : v[b.uAxis];
-                    const float u0 = float(faceOffset(Face(f), def.size)) + col * 0.5f, v0 = float(def.atlasRow) + row * 0.5f;
+                    const bool side = f != Top && f != Bottom;
+                    const Face skinFace = f == Top && def.skinY > 0 ? Bottom : Face(f); // forearm's elbow end: skin, not sleeve
+                    const float u0 = float(faceOffset(skinFace, def.skin)) + col * 0.5f;
+                    const float v0 = float(def.atlasRow + (side ? def.skinY : 0)) + row * 0.5f;
 
                     const glm::vec3 c = centre + b.n * (kVox * 0.5f), r = b.r * (kVox * 0.5f), u = b.u * (kVox * 0.5f);
                     // Corners TL, BL, BR, TR, counter-clockwise from outside.
@@ -397,8 +427,10 @@ void Zombie::resetCollisionGroups() {
     // Parts joined in the ragdoll (and the two legs, side by side at the hips) pass through each other, and debris
     // passes through the body it came from: it spawns inside that part's (uncarved) physics box.
     collisionGroups_ = new JPH::GroupFilterTable(PartCount + 1);
-    for (int p : {Head, ArmL, ArmR, LegL, LegR}) collisionGroups_->DisableCollision(Torso, p);
+    for (int p : {Head, ArmL, ArmR, LegL, LegR, ForearmL, ForearmR}) collisionGroups_->DisableCollision(Torso, p);
     collisionGroups_->DisableCollision(LegL, LegR);
+    collisionGroups_->DisableCollision(ShinL, ShinR);
+    for (int p : {ForearmL, ForearmR, ShinL, ShinR}) collisionGroups_->DisableCollision(limbOf(p), p);
     for (int p = 0; p < PartCount; ++p) collisionGroups_->DisableCollision(uint32_t(p), kDebrisGroup);
 }
 
@@ -548,11 +580,28 @@ glm::mat4 Zombie::rootTransform() const {
 
 glm::quat Zombie::partRotation(int part, float t) const {
     const glm::vec3 X(1, 0, 0), Z(0, 0, 1);
-    const bool arm = part == ArmL || part == ArmR, leg = part == LegL || part == LegR;
-    const bool blacked = (arm || leg) && health_[part + 1].hp <= 0.0f;
-    const float side = part == ArmL || part == LegL ? 1.0f : -1.0f; // left and right move in opposite phase
+    const int limb = limbOf(part);
+    const bool arm = limb == ArmL || limb == ArmR, leg = limb == LegL || limb == LegR;
+    const bool forearm = arm && isLower(part), shin = leg && isLower(part);
+    const bool blacked = (arm || leg) && health_[limb + 1].hp <= 0.0f;
+    const float side = limb == ArmL || limb == LegL ? 1.0f : -1.0f; // left and right move in opposite phase
     const float stride = moving_ ? std::sin(walkPhase_) * side : 0.0f;
 
+    // Elbows only flex (negative about X, the hand coming forward), and stay inside the ragdoll joint's range.
+    if (forearm) {
+        if (crawling_) return glm::angleAxis(glm::radians(blacked ? -3.0f : -10.0f - 10.0f * stride), X); // lifts the hand to reach
+        if (blacked) return glm::angleAxis(glm::radians(-4.0f) + 0.04f * std::sin(1.7f * t + 0.6f), X); // dangles
+        // The raised right arm reaches out nearly straight; the hanging left one keeps a slack bend.
+        const float bend = part == ForearmR ? 15.0f + 5.0f * std::sin(1.3f * t + 0.5f) : 35.0f + 10.0f * std::sin(1.1f * t + 1.5f);
+        return glm::angleAxis(glm::radians(-bend - 6.0f * stride), X);
+    }
+    // Knees only flex (positive about X, the foot going back): most while the leg swings forward, else nearly straight.
+    if (shin) {
+        if (crawling_) return glm::angleAxis(glm::radians(8.0f), X); // drags
+        if (blacked) return glm::angleAxis(glm::radians(2.0f), X);  // locked stiff
+        const float swingForward = moving_ ? std::max(0.0f, -std::cos(walkPhase_) * side) : 0.0f;
+        return glm::angleAxis(glm::radians(5.0f + 35.0f * swingForward), X);
+    }
     if (crawling_) { // body frame is lying face down: -180 degrees points an arm past the head, along the floor
         if (part == Head) return glm::angleAxis(glm::radians(-50.0f), X); // lift the face to look ahead
         if (arm) return glm::angleAxis(glm::radians(-180.0f + (blacked ? 7.0f : 18.0f) * stride), X); // weaker paddle when blacked out
@@ -577,29 +626,34 @@ glm::quat Zombie::partRotation(int part, float t) const {
 
 glm::mat4 Zombie::poseWorld(Part part, float time) const {
     const PartDef& def = kParts[part];
-    return rootTransform() * glm::translate(glm::mat4(1), def.pivot * kPx) * glm::mat4_cast(partRotation(part, time)) *
+    // A forearm or shin moves in its upper arm's or thigh's frame (character space, as the upper arm has carried it).
+    const glm::mat4 parent = isLower(part) ? poseWorld(Part(limbOf(part)), time) *
+                                                   glm::translate(glm::mat4(1), -kParts[limbOf(part)].center * kPx)
+                                             : rootTransform();
+    return parent * glm::translate(glm::mat4(1), def.pivot * kPx) * glm::mat4_cast(partRotation(part, time)) *
            glm::translate(glm::mat4(1), (def.center - def.pivot) * kPx);
+}
+
+bool Zombie::endGone(int p) const {
+    const glm::ivec3 dims = voxelDims(p);
+    for (int z = 0; z < dims.z; ++z)
+        for (int y = 0; y < 3; ++y)
+            for (int x = 0; x < dims.x; ++x)
+                if (voxels_[p][voxelIndex({x, y, z}, dims)] != Empty) return false;
+    return true;
 }
 
 bool Zombie::legsGone() const {
     // A leg is no use without its foot end (shot off as debris leaves a stump), or once it has come off entirely.
-    auto footGone = [&](int p) {
-        const glm::ivec3 dims = voxelDims(p);
-        for (int z = 0; z < dims.z; ++z)
-            for (int y = 0; y < 3; ++y)
-                for (int x = 0; x < dims.x; ++x)
-                    if (voxels_[p][voxelIndex({x, y, z}, dims)] != Empty) return false;
-        return true;
-    };
-    return !attached_[LegL] || !attached_[LegR] || footGone(LegL) || footGone(LegR) ||
+    return !attached_[ShinL] || !attached_[ShinR] || endGone(ShinL) || endGone(ShinR) || // a lost thigh takes its shin
            (health_[ZoneLegL].hp <= 0.0f && health_[ZoneLegR].hp <= 0.0f);
 }
 
 void Zombie::stopRagdoll(Physics& physics) {
     for (int p = 0; p < PartCount; ++p) {
+        if (!attached_[p]) continue; // a lost arm keeps its elbow
         if (joints_[p]) physics.removeJoint(joints_[p]);
         joints_[p] = nullptr;
-        if (!attached_[p]) continue;
         blendFrom_[p] = physics.transform(bodies_[p]);
         physics.makeKinematic(bodies_[p]);
     }
@@ -769,7 +823,7 @@ bool Zombie::boneSevered(int p) const {
             for (int x = 0; x < dims.x; ++x) {
                 const uint8_t now = voxels_[p][voxelIndex({x, y, z}, dims)];
                 hasAny |= now != Empty;
-                if (layerAt(p, {x, y, z}, dims) == Bone) {
+                if (layerAt(p, {x, y, z}) == Bone) {
                     hadBone = true;
                     hasBone |= now == Bone;
                 }
@@ -788,10 +842,22 @@ void Zombie::detach(Physics& physics, int p, const glm::vec3& push) {
     }
     collisionGroups_->EnableCollision(Torso, uint32_t(p)); // a loose limb collides with the body again
     if (p == LegL || p == LegR) collisionGroups_->EnableCollision(LegL, LegR);
+    if (p == ShinL || p == ShinR) collisionGroups_->EnableCollision(ShinL, ShinR);
+    if (isLower(p)) collisionGroups_->EnableCollision(uint32_t(limbOf(p)), uint32_t(p));
     std::uniform_real_distribution<float> spin(-6.0f, 6.0f);
     physics.makeDynamic(bodies_[p], push + glm::vec3(0, 1.5f, 0), {spin(rng_), spin(rng_), spin(rng_)});
+    if (p >= ArmL && p <= LegR) { // the forearm or shin goes with it, still hinged at the elbow or knee
+        const int f = lowerOf(p);
+        if (attached_[f]) {
+            attached_[f] = false;
+            collisionGroups_->EnableCollision(Torso, uint32_t(f));
+            if (f == ShinL || f == ShinR) collisionGroups_->EnableCollision(ShinL, ShinR);
+            physics.makeDynamic(bodies_[f], push + glm::vec3(0, 1.5f, 0), glm::vec3(0.0f));
+            if (!joints_[f]) joint(physics, f);
+        }
+    }
     if (p != Head && p != Torso) {
-        Health& limb = health_[p + 1];
+        Health& limb = health_[limbOf(p) + 1];
         limb.hp = 0.0f;
         limb.bleedInternal = limb.bleedExternal = 0.0f; // it bleeds from the stump now
         health_[ZoneThorax].bleedExternal = std::min(kMaxBleed, health_[ZoneThorax].bleedExternal + kStumpBleed);
@@ -835,26 +901,34 @@ void Zombie::ragdoll(Physics& physics, const glm::vec3& push) {
     fallTimer_ = 0.0f;
     for (int p = 0; p < PartCount; ++p)
         if (attached_[p]) physics.makeDynamic(bodies_[p], push, glm::vec3(0.0f));
+    for (int p = 0; p < PartCount; ++p)
+        if (p != Torso && attached_[p]) joint(physics, p);
+}
+
+void Zombie::joint(Physics& physics, int p) {
     // Joint limits, relative to the rest pose (limbs hanging straight down, head upright), in degrees:
-    // forward/back swing, sideways swing, twist either way.
+    // forward/back swing about the middle of the range (bend), sideways swing, twist either way.
     struct Limits {
-        float forwardBack, sideways, twist;
+        float forwardBack, sideways, twist, bend;
     };
-    for (int p = 0; p < PartCount; ++p) {
-        if (p == Torso || !attached_[p]) continue;
-        const Limits lim = p == Head ? Limits{35, 25, 50} : (p == ArmL || p == ArmR) ? Limits{100, 70, 60} : Limits{70, 30, 20};
-        const PartDef &torso = kParts[Torso], &part = kParts[p];
-        SwingTwistJoint j;
-        j.pivotA = (part.pivot - torso.center) * kPx;
-        j.pivotB = (part.pivot - part.center) * kPx;
-        j.twistAxis = p == Head ? glm::vec3(0, 1, 0) : glm::vec3(0, -1, 0); // from the joint along the part
-        j.planeAxis = glm::vec3(0, 0, 1);                                      // forward
-        j.planeCone = glm::radians(lim.forwardBack);
-        j.normalCone = glm::radians(lim.sideways);
-        j.twistMin = -glm::radians(lim.twist);
-        j.twistMax = glm::radians(lim.twist);
-        joints_[p] = physics.addJoint(bodies_[Torso], bodies_[p], j);
-    }
+    const Limits lim = p == Head                ? Limits{35, 25, 50, 0}
+                       : p == ForearmL || p == ForearmR ? Limits{75, 10, 30, 70} // elbow: -5 to 145 degrees of flex, little else
+                       : p == ShinL || p == ShinR       ? Limits{75, 8, 15, -70} // knee: the same, bending backwards
+                       : p == ArmL || p == ArmR ? Limits{100, 70, 60, 0}
+                                                : Limits{70, 30, 20, 0};
+    const int parent = isLower(p) ? limbOf(p) : int(Torso);
+    const PartDef &a = kParts[parent], &part = kParts[p];
+    SwingTwistJoint j;
+    j.pivotA = (part.pivot - a.center) * kPx;
+    j.pivotB = (part.pivot - part.center) * kPx;
+    j.twistAxis = p == Head ? glm::vec3(0, 1, 0) : glm::vec3(0, -1, 0); // from the joint along the part
+    j.planeAxis = glm::vec3(0, 0, 1);                                      // forward
+    j.planeCone = glm::radians(lim.forwardBack);
+    j.normalCone = glm::radians(lim.sideways);
+    j.twistMin = -glm::radians(lim.twist);
+    j.twistMax = glm::radians(lim.twist);
+    j.restBend = glm::radians(lim.bend);
+    joints_[p] = physics.addJoint(bodies_[parent], bodies_[p], j);
 }
 
 void Zombie::bleed(Physics& physics, float dt) {
@@ -984,9 +1058,14 @@ Zombie::Impact Zombie::impact(Physics& physics, const glm::vec3& a, const glm::v
         // A limb just cut through keeps its stump (its bone near the cut is gone, but that is the cut itself).
         if (attached_[p] && dirty[p] && (anchorLost[p] || (!cutThrough[p] && boneSevered(p)))) {
             detach(physics, p, push);
-            if (p == LegL || p == LegR) ragdoll(physics, push * 0.2f); // nothing to stand on: the body falls
+            if (isLegPart(p)) ragdoll(physics, push * 0.2f); // nothing to stand on: the body falls
         } else if (cutThrough[p] && attached_[p]) { // cut through but the stump stayed on: it bleeds like a lost limb
             health_[ZoneThorax].bleedExternal = std::min(kMaxBleed, health_[ZoneThorax].bleedExternal + kStumpBleed);
+        }
+    for (int f : {ForearmL, ForearmR, ShinL, ShinR}) // nothing left to hinge on
+        if (!dead_ && attached_[f] && dirty[limbOf(f)] && endGone(limbOf(f))) {
+            detach(physics, f, push);
+            if (isLegPart(f)) ragdoll(physics, push * 0.2f);
         }
     return out;
 }

@@ -13,14 +13,16 @@
 
 class Shader;
 
-// Blocky undead character made of six voxel parts (2x2 voxels per skin pixel). Each part is filled in
+// Blocky undead character made of ten voxel parts (2x2 voxels per skin pixel). Each part is filled in
 // layers: a skin shell, muscle, a skeleton modelled bone by bone, and organs. Parts are kinematic physics
 // bodies that follow an idle animation; rounds carve through their voxels and damage per-zone health. Losing a leg
-// or dying turns the body into a ragdoll: the parts go dynamic, held together by joints at the neck, shoulders and hips,
+// or dying turns the body into a ragdoll: the parts go dynamic, held together by joints at the neck, shoulders, elbows, hips and knees,
 // each limited to an anatomical range of swing and twist.
 class Zombie {
 public:
-    enum Part { Head, Torso, ArmL, ArmR, LegL, LegR, PartCount };
+    // ArmL..LegR are the upper arms and thighs; forearms and shins come last so ArmL..LegR still line up with
+    // ZoneArmL..ZoneLegR.
+    enum Part { Head, Torso, ArmL, ArmR, LegL, LegR, ForearmL, ForearmR, ShinL, ShinR, PartCount };
     enum Layer : uint8_t { Empty, Skin, Muscle, Bone, Organ };
     // Health zones. The torso is split into thorax (upper half) and stomach (lower half).
     enum Zone { ZoneHead, ZoneThorax, ZoneStomach, ZoneArmL, ZoneArmR, ZoneLegL, ZoneLegR, ZoneCount };
@@ -98,6 +100,8 @@ private:
     glm::mat4 poseWorld(Part part, float time) const;
     void stopRagdoll(Physics& physics);                  // fallen and settled: back to animated, crawling
     bool legsGone() const;                               // a leg lost, or both blacked out: it can't stand
+    bool endGone(int part) const;                        // the bottom rows (foot, or an elbow or knee end) are shot away
+    void joint(Physics& physics, int part);              // ragdoll joint to its parent: elbow or knee, else the torso
     void rebuildMesh(int part); // re-mesh one part after its voxels change
     // Visible faces of a voxel grid laid out like part's (its skin mapping), in part-local metres.
     std::vector<float> meshVoxels(int part, const std::vector<uint8_t>& voxels) const;
@@ -137,7 +141,7 @@ private:
         GLsizei vertexCount = 0;
     };
     std::vector<Debris> debris_;
-    std::array<JPH::Constraint*, PartCount> joints_{}; // ragdoll joint to the torso, per part (owned by Physics)
+    std::array<JPH::Constraint*, PartCount> joints_{}; // ragdoll joint to the parent, per part (owned by Physics)
     JPH::Ref<JPH::GroupFilterTable> collisionGroups_; // jointed neighbours don't collide with each other
     bool hasBodies_ = false, dead_ = false, bledOut_ = false, ragdoll_ = false;
     // Locomotion: where it stands on the floor and which way it faces (+Z of the character).

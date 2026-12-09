@@ -218,7 +218,7 @@ int run(int argc, char** argv) {
             // Spillover: a second round into a blacked-out leg spreads its damage over every part with health left.
             zombie->reset(physics, 0.0f);
             for (int shot = 0; shot < 2; ++shot) {
-                std::vector<Projectile> rounds{fireRound(2, zombie->partCenter(Zombie::LegL, physics) + glm::vec3(0, 0.1f * shot, 3), {0, 0, -1})};
+                std::vector<Projectile> rounds{fireRound(2, zombie->partCenter(Zombie::LegL, physics) + glm::vec3(0, 0.1f * shot - 0.1875f, 3), {0, 0, -1})};
                 ShotLog log;
                 while (!rounds.empty()) {
                     stepProjectiles(rounds, kStep, zombie.get(), physics, log, nullptr);
@@ -240,7 +240,7 @@ int run(int argc, char** argv) {
                 }
                 return log;
             };
-            shootAt(3, zombie->partCenter(Zombie::LegL, physics) + glm::vec3(0, 0.34f, 0)); // .50 at the hip: the whole leg comes off
+            shootAt(3, zombie->partCenter(Zombie::LegL, physics) + glm::vec3(0, 0.1525f, 0)); // .50 at the hip: the whole leg comes off
             for (int i = 0; i < 3; ++i) physics.step(kStep);       // it is loose now, but still roughly upright
             auto total = [&] {
                 float hp = 0.0f;
@@ -259,7 +259,7 @@ int run(int argc, char** argv) {
             for (bool blackArms : {false, true}) {
                 zombie->reset(physics, 0.0f);
                 for (Zombie::Part leg : {Zombie::LegL, Zombie::LegR})
-                    shootAt(3, zombie->partCenter(leg, physics) + glm::vec3(0, 0.34f, 0));
+                    shootAt(3, zombie->partCenter(leg, physics) + glm::vec3(0, 0.1525f, 0));
                 if (blackArms)
                     for (Zombie::Part arm : {Zombie::ArmL, Zombie::ArmR}) shootAt(0, zombie->partCenter(arm, physics)); // 9mm: enough at 10 HP
                 glm::vec3 start(0.0f);
@@ -407,7 +407,7 @@ int run(int argc, char** argv) {
                 if (demoName == "destruction") { // walks in, takes a 7.62 to the chest, loses a leg to a .50, crawls
                     aimCamera({2.7f, 1.25f, 4.1f}, {0.0f, 0.1f, 1.1f});
                     if (frame == 40) fireAt(2, zombie->partCenter(Zombie::Torso, physics) - glm::vec3(0, 0.15f, 0)); // stomach
-                    if (frame == 110) fireAt(3, zombie->partCenter(Zombie::LegL, physics) - glm::vec3(0, 0.2f, 0)); // shin, below the torso from this angle
+                    if (frame == 110) fireAt(3, zombie->partCenter(Zombie::ShinL, physics)); // shin, below the torso from this angle
                 } else if (demoName == "slowmo") { // tracers at 1% speed, then the impacts at 8%, seen from the side
                     timeScale = frame < 62 ? 0.01f : 0.08f;
                     zombieWalks = false;
