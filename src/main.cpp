@@ -371,6 +371,27 @@ int run(int argc, char** argv) {
                 }
                 std::printf("7.62 through the right side of the chest: upper body twists up to %.0f degrees\n", glm::degrees(twist));
             }
+            // Knockdown: a .50 through the arm doesn't kill, but it should put the zombie on the floor, and with its legs
+            // intact it should get back up and walk on. A 7.62 never knocks it down.
+            for (int cal : {2, 3}) {
+                zombie->reset(physics, 0.0f);
+                const glm::vec3 arm = zombie->partCenter(Zombie::ArmL, physics);
+                std::vector<Projectile> rounds{fireRound(cal, arm + glm::vec3(0, 0, 3), {0, 0, -1})};
+                ShotLog log;
+                float t = 0.0f, lowest = zombie->partCenter(Zombie::Torso, physics).y, upAt = -1.0f;
+                bool wentDown = false;
+                for (int i = 0; i < 6 * 60; ++i, t += kStep) {
+                    stepProjectiles(rounds, kStep, zombie.get(), physics, log, nullptr);
+                    std::erase_if(rounds, [](const Projectile& r) { return !r.alive; });
+                    zombie->drive(physics, t, kStep, arm + glm::vec3(0, 0, 7), true);
+                    physics.step(kStep);
+                    lowest = std::min(lowest, zombie->partCenter(Zombie::Torso, physics).y);
+                    wentDown |= zombie->fallen();
+                    if (wentDown && !zombie->fallen() && upAt < 0.0f) upAt = t;
+                }
+                std::printf("%-10s through the left arm: knocked down=%d (torso down to %.2f m), back up after %.1f s, crawling=%d%s\n",
+                            kCalibers[cal].name, int(wentDown), lowest, upAt, int(zombie->crawling()), zombie->dead() ? "  DEAD" : "");
+            }
             return 0;
         }
         float simTime = 0.0f, accumulator = 0.0f;

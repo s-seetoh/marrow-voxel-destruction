@@ -156,7 +156,8 @@ private:
     float walkPhase_ = 0.0f;   // advances with distance covered, drives the leg/arm cycle
     bool moving_ = false, crawling_ = false;
     float fallTimer_ = 0.0f;   // seconds since it fell
-    float blend_ = 1.0f;       // 0..1 from the ragdoll pose into the crawl pose
+    float blend_ = 1.0f;       // 0..1 from the ragdoll pose into the crawl (or standing) pose
+    float blendTime_ = 1.0f;   // seconds that blend takes
     std::array<glm::mat4, PartCount> blendFrom_{};
     // Hit reactions on the animated pose: damped springs on rotation vectors (axis * angle, rad and rad/s).
     struct Spring {

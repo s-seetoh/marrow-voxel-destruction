@@ -284,6 +284,7 @@ constexpr float kBlackedArmPull = 0.4f;                // a blacked-out arm stil
 constexpr float kStopDistance = 1.2f;                  // stops this far from its target
 constexpr float kTurnRate = 1.5f;                      // rad/s
 constexpr float kFallTime = 1.5f, kBlendTime = 0.5f;   // lie as a ragdoll, then blend into the crawl
+constexpr float kGetUpTime = 1.0f;                     // or, legs still working, back onto its feet
 constexpr float kFloorLimit = 4.5f;                    // keeps it on the floor slab
 constexpr float kAmputationEnergy = 2500.0f; // J one round must dump into a limb to cut it through at the wound
 constexpr float kSpillFraction = 0.5f;      // share of what a blacked-out part can't absorb that spreads over the body
@@ -305,6 +306,9 @@ constexpr float kFlinchPerNs = 2.0f, kMaxFlinchRate = 25.0f;
 constexpr float kShovePerNs = 0.18f, kMaxShove = 4.0f, kShoveDecay = 5.0f;
 constexpr float kStaggerPerNs = 0.12f, kMaxStagger = 1.5f; // seconds
 constexpr float kKickSpeedPerNs = 0.25f, kMaxKickSpeed = 8.0f;
+// A hit carrying this much (a .50 BMG, not any rifle) knocks it off its feet: the upper body is thrown back at
+// kKnockdownSpeed over the planted legs, so it topples. It gets up again if its legs still work.
+constexpr float kKnockdownNs = 20.0f, kKnockdownSpeed = 2.5f;
 constexpr float kKickStiffness = 150.0f, kKickDamping = 15.0f; // a little under critical: one small rebound
 constexpr float kTwistBoost = 2.0f; // the upper body turns about the spine more readily than it bends at the hips
 
@@ -685,8 +689,9 @@ void Zombie::stopRagdoll(Physics& physics) {
     const glm::vec3 torso = glm::vec3(blendFrom_[Torso][3]);
     rootPos_ = {torso.x, torso.z};
     ragdoll_ = false;
-    crawling_ = true;
+    crawling_ = legsGone(); // knocked down with its legs still working: it gets back up
     blend_ = 0.0f;
+    blendTime_ = crawling_ ? kBlendTime : kGetUpTime;
 }
 
 void Zombie::reset(Physics& physics, float time) {
@@ -760,7 +765,7 @@ void Zombie::drive(Physics& physics, float time, float dt, const glm::vec3& targ
         walkPhase_ += speed * dt * (crawling_ ? 20.0f : 12.0f); // one stride cycle per ~0.5 m walked
     }
 
-    blend_ = std::min(1.0f, blend_ + dt / kBlendTime);
+    blend_ = std::min(1.0f, blend_ + dt / blendTime_);
     const float k = glm::smoothstep(0.0f, 1.0f, blend_);
     for (int p = 0; p < PartCount; ++p) {
         if (!attached_[p]) continue;
@@ -1144,6 +1149,15 @@ void Zombie::kick(Physics& physics, const glm::vec3& path, float momentum, const
     };
     const glm::vec3 hip = jointOf(Torso);
     float posed = 0.0f; // momentum taken by parts that follow the animation
+    for (int p = 0; p < PartCount; ++p)
+        if (tally.energy[p] > 0.0f && attached_[p]) posed += momentum * tally.energy[p] / total;
+    if (!ragdoll_ && posed >= kKnockdownNs) { // knocked down: the upper body goes over the legs, then the loop below adds the hit
+        ragdoll(physics, glm::vec3(0.0f));
+        for (int p = 0; p < PartCount; ++p)
+            if (attached_[p] && !isLegPart(p)) physics.addVelocity(bodies_[p], dir * kKnockdownSpeed);
+            else if (attached_[p] && isLower(p)) physics.addVelocity(bodies_[p], -dir * (kKnockdownSpeed * 0.4f)); // feet swept out: flat on its back
+    }
+    posed = 0.0f;
     for (int p = 0; p < PartCount; ++p) {
         if (tally.energy[p] <= 0.0f) continue;
         const float share = momentum * tally.energy[p] / total;

@@ -111,7 +111,7 @@ Each body part is a voxel grid filled with four materials, plus a skeleton shape
 | Bone | 150 J | 15% | 400 J | ×1.5 |
 | Organ | 25 J | 4% | 40 J | ×3.0 |
 
-A round loses `max(min loss, energy × drag)` in every voxel it passes, so fast, heavy rounds dump more energy per voxel. The round tears a channel through soft tissue around its path, and the energy it deposits blows out a wound cavity that grows with it. A hit also knocks the zombie back in proportion to the momentum the round carries, so a .50 BMG hits about 14 times harder than a 9mm. A standing or crawling zombie is shoved along the floor and halts mid-stride, and its upper body and the hit limb rock back on springs, twisting round when the hit is off-centre; a fallen body is simply pushed. After each hit every part is flood-filled into connected pieces: the piece still joined at the neck, shoulder, elbow or hip stays, larger loose pieces fly off as their own physics bodies, and small bits spray as particles.
+A round loses `max(min loss, energy × drag)` in every voxel it passes, so fast, heavy rounds dump more energy per voxel. The round tears a channel through soft tissue around its path, and the energy it deposits blows out a wound cavity that grows with it. A hit also knocks the zombie back in proportion to the momentum the round carries, so a .50 BMG hits about 14 times harder than a 9mm. A standing or crawling zombie is shoved along the floor and halts mid-stride, and its upper body and the hit limb rock back on springs, twisting round when the hit is off-centre; a fallen body is simply pushed. A .50 BMG knocks it off its feet; if its legs still work it gets back up and keeps coming. After each hit every part is flood-filled into connected pieces: the piece still joined at the neck, shoulder, elbow or hip stays, larger loose pieces fly off as their own physics bodies, and small bits spray as particles.
 
 ### Ballistics
 
@@ -219,6 +219,7 @@ This fires scripted shots into a fresh zombie, prints the results and exits. It 
 | Bleed-out | One 7.62 through the thorax, then bleeding only | Dies after about 7 s |
 | Kickback | Every caliber into the chest of a zombie standing, then walking | Body slides back 0.10 / 0.14 / 0.22 m and the walk stalls 0.18 / 0.28 / 0.50 s for the 9mm / 5.56 / 7.62; the .50 kills and throws the body 1.9 m |
 | Twist | A 7.62 through the right side of the chest | The upper body turns 16° |
+| Knockdown | A 7.62, and separately a .50, through the left arm of a walking zombie | The 7.62 never knocks it down; the .50 puts it on the floor (torso from 0.62 m down to -0.21 m) and it starts getting up after 1.5 s |
 
 Every push is also built on GitHub Actions; the badge at the top shows the latest result.
 
