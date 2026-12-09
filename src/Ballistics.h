@@ -14,6 +14,7 @@ struct Caliber {
     const char* name;
     float velocity; // muzzle velocity, m/s
     float energy;   // muzzle energy, J
+    constexpr float mass() const { return 2.0f * energy / (velocity * velocity); } // kg
 };
 inline constexpr Caliber kCalibers[] = {
     {"9x19mm", 360.0f, 500.0f},

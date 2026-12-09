@@ -312,25 +312,64 @@ int run(int argc, char** argv) {
                             zombie->dead() ? (zombie->bledOut() ? "bled out" : "died") : "still alive", t);
             }
 
-            // Kickback: a 9mm and a 7.62 into the chest of a zombie standing still. The head should rock back
-            // (away from the shooter, -Z) and the body slide back, then the pose settle.
-            for (int cal : {0, 2}) {
+            // Kickback by caliber: a round into the chest of a zombie standing still, then of one walking at the
+            // shooter (+Z). The head should rock back (-Z), the body slide back and the walk stall, more for bigger
+            // rounds. The .50 kills, so its numbers are the ragdoll being thrown.
+            for (int cal = 0; cal < kCaliberCount; ++cal) {
+                float rock = 0.0f, slide = 0.0f, stall = 0.0f;
+                for (bool walking : {false, true}) {
+                    zombie->reset(physics, 0.0f);
+                    float t = 0.0f;
+                    const glm::vec3 shooter = zombie->partCenter(Zombie::Torso, physics) + glm::vec3(0, 0, 7);
+                    if (walking) // get into stride first
+                        for (; t < 1.0f; t += kStep) {
+                            zombie->drive(physics, t, kStep, shooter, true);
+                            physics.step(kStep);
+                        }
+                    const glm::vec3 head0 = zombie->partCenter(Zombie::Head, physics), torso0 = zombie->partCenter(Zombie::Torso, physics);
+                    std::vector<Projectile> rounds{fireRound(cal, torso0 + glm::vec3(0, 0.1f, 3), {0, 0, -1})};
+                    ShotLog log;
+                    // Ground gained is read off the thighs: the rocked-back torso springing forward isn't a step.
+                    auto hips = [&] { return 0.5f * (zombie->partCenter(Zombie::LegL, physics).z + zombie->partCenter(Zombie::LegR, physics).z); };
+                    float lastZ = hips();
+                    for (int i = 0; i < 120; ++i, t += kStep) {
+                        stepProjectiles(rounds, kStep, zombie.get(), physics, log, nullptr);
+                        std::erase_if(rounds, [](const Projectile& r) { return !r.alive; });
+                        zombie->drive(physics, t, kStep, shooter, walking);
+                        physics.step(kStep);
+                        const glm::vec3 torso = zombie->partCenter(Zombie::Torso, physics);
+                        if (!walking)
+                            rock = std::max(rock, (head0.z - zombie->partCenter(Zombie::Head, physics).z) - (torso0.z - torso.z));
+                        else if (hips() <= lastZ + 1e-4f)
+                            stall += kStep; // not gaining ground on the shooter
+                        if (walking) lastZ = hips();
+                    }
+                    if (!walking) slide = torso0.z - zombie->partCenter(Zombie::Torso, physics).z;
+                }
+                std::printf("%-10s into the chest: head rocks back %.2f m beyond the body, body slides back %.2f m, walk stalls %.2f s%s\n",
+                            kCalibers[cal].name, rock, slide, stall, zombie->dead() ? "  DEAD" : "");
+            }
+            // An off-centre hit twists it: a 7.62 through the right side of the chest (below the arm it holds out)
+            // should turn the upper body.
+            {
                 zombie->reset(physics, 0.0f);
-                const glm::vec3 head0 = zombie->partCenter(Zombie::Head, physics), torso0 = zombie->partCenter(Zombie::Torso, physics);
-                std::vector<Projectile> rounds{fireRound(cal, torso0 + glm::vec3(0, 0.1f, 3), {0, 0, -1})};
+                auto facing = [&] {
+                    const glm::vec3 z = glm::mat3(physics.transform(zombie->body(Zombie::Torso)))[2];
+                    return std::atan2(z.x, z.z);
+                };
+                const float yaw0 = facing();
+                const glm::vec3 chest = zombie->partCenter(Zombie::Torso, physics) + glm::vec3(0.17f, 0.05f, 0);
+                std::vector<Projectile> rounds{fireRound(2, chest + glm::vec3(0, 0, 3), {0, 0, -1})};
                 ShotLog log;
-                float t = 0.0f, rock = 0.0f;
-                for (int i = 0; i < 90; ++i, t += kStep) {
+                float twist = 0.0f, t = 0.0f;
+                for (int i = 0; i < 60; ++i, t += kStep) {
                     stepProjectiles(rounds, kStep, zombie.get(), physics, log, nullptr);
                     std::erase_if(rounds, [](const Projectile& r) { return !r.alive; });
-                    zombie->drive(physics, t, kStep, torso0 + glm::vec3(0, 0, 7), false);
+                    zombie->drive(physics, t, kStep, chest + glm::vec3(0, 0, 7), false);
                     physics.step(kStep);
-                    const glm::vec3 torso = zombie->partCenter(Zombie::Torso, physics);
-                    rock = std::max(rock, (head0.z - zombie->partCenter(Zombie::Head, physics).z) - (torso0.z - torso.z));
+                    twist = std::max(twist, std::abs(std::remainder(facing() - yaw0, glm::two_pi<float>())));
                 }
-                const float slide = torso0.z - zombie->partCenter(Zombie::Torso, physics).z;
-                std::printf("%s into the chest: head rocks back %.2f m beyond the body, body slides back %.2f m\n",
-                            kCalibers[cal].name, rock, slide);
+                std::printf("7.62 through the right side of the chest: upper body twists up to %.0f degrees\n", glm::degrees(twist));
             }
             return 0;
         }

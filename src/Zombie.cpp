@@ -298,12 +298,15 @@ Zombie::Zone zoneOf(int part, glm::ivec3 v) {
 constexpr float kCavityScale = 0.8f; // wound radius in voxels per sqrt(deposited J / 40)
 constexpr float kMaxCavity = 5.0f;
 constexpr float kWoundChannel = 1.0f; // voxels torn open around a round's path whatever it deposits (bone excepted)
-// Hit reactions. A standing or crawling zombie is shoved back and rocked by a damped spring; a ragdoll or a loose
-// part just gets the velocity. Rates are rad/s per J deposited, speeds m/s per J.
-constexpr float kFlinchPerJ = 0.008f, kMaxFlinchRate = 12.0f;
-constexpr float kShovePerJ = 0.0008f, kMaxShove = 2.0f, kShoveDecay = 5.0f;
-constexpr float kKickSpeedPerJ = 0.001f, kMaxKickSpeed = 5.0f;
+// Hit reactions scale with the momentum the round carries (9mm 2.8, 5.56 3.7, 7.62 5.9, .50 BMG 40 N s), exaggerated
+// well past real physics so every hit reads. A standing or crawling zombie is shoved back, rocked by damped springs and
+// staggers to a halt; a ragdoll or a loose part just gets the velocity. Rates are rad/s per N s, speeds m/s per N s.
+constexpr float kFlinchPerNs = 2.0f, kMaxFlinchRate = 25.0f;
+constexpr float kShovePerNs = 0.18f, kMaxShove = 4.0f, kShoveDecay = 5.0f;
+constexpr float kStaggerPerNs = 0.12f, kMaxStagger = 1.5f; // seconds
+constexpr float kKickSpeedPerNs = 0.25f, kMaxKickSpeed = 8.0f;
 constexpr float kKickStiffness = 150.0f, kKickDamping = 15.0f; // a little under critical: one small rebound
+constexpr float kTwistBoost = 2.0f; // the upper body turns about the spine more readily than it bends at the hips
 
 // Rotation by a rotation vector (axis * angle).
 glm::mat4 rotationOf(const glm::vec3& v) {
@@ -696,6 +699,8 @@ void Zombie::reset(Physics& physics, float time) {
     if (hasBodies_)
         for (JPH::BodyID id : bodies_) physics.remove(id);
     for (int z = 0; z < ZoneCount; ++z) health_[z] = {kMaxHp[z], kMaxHp[z]}; // first: the pose depends on it
+    clearKick(); // so does any hit reaction still playing
+    rng_.seed(1234); // the same scenario plays out the same, whatever happened before the reset
     rootPos_ = glm::vec2(0.0f);
     rootYaw_ = -0.35f;
     walkPhase_ = fallTimer_ = 0.0f;
@@ -712,7 +717,6 @@ void Zombie::reset(Physics& physics, float time) {
     }
     hasBodies_ = true;
     dead_ = bledOut_ = ragdoll_ = false;
-    clearKick();
     fillVoxels();
     for (int p = 0; p < PartCount; ++p) rebuildMesh(p);
 }
@@ -730,6 +734,7 @@ void Zombie::drive(Physics& physics, float time, float dt, const glm::vec3& targ
     for (Spring& s : flinch_) s.step(dt);
     rootPos_ = glm::clamp(rootPos_ + shove_ * dt, glm::vec2(-kFloorLimit), glm::vec2(kFloorLimit));
     shove_ *= std::exp(-kShoveDecay * dt);
+    stagger_ = std::max(0.0f, stagger_ - dt);
 
     // Turn towards the target and move: walk, limp, or pull itself along with whatever arms still work.
     const glm::vec2 to = glm::vec2(target.x, target.z) - rootPos_;
@@ -747,6 +752,8 @@ void Zombie::drive(Physics& physics, float time, float dt, const glm::vec3& targ
         speed = health_[ZoneLegL].hp <= 0.0f || health_[ZoneLegR].hp <= 0.0f ? kLimpSpeed : kWalkSpeed;
     }
     moving_ = walk && speed > 0.0f && glm::length(to) > kStopDistance;
+    // Reeling from a hit: it halts mid-stride (the pose holds) and eases back in over the last quarter second.
+    speed *= glm::clamp(1.0f - stagger_ / 0.25f, 0.0f, 1.0f);
     if (moving_) {
         rootPos_ += glm::vec2(std::sin(rootYaw_), std::cos(rootYaw_)) * speed * dt;
         rootPos_ = glm::clamp(rootPos_, glm::vec2(-kFloorLimit), glm::vec2(kFloorLimit));
@@ -795,6 +802,7 @@ bool Zombie::hitVoxel(int p, glm::ivec3 v, float& energy, HitTally& tally, bool 
     tally.energy[p] += deposit;
     if (!fragment) {
         tally.hitRowSum[p] += float(v.y);
+        tally.hitPosSum[p] += glm::vec3(tally.toWorld * glm::vec4(glm::vec3(v) + 0.5f, 1.0f));
         ++tally.hitCount[p];
     }
     const Zone zone = zoneOf(p, v);
@@ -979,9 +987,11 @@ const char* Zombie::zoneName(Zone zone) {
     return names[zone];
 }
 
-Zombie::Impact Zombie::impact(Physics& physics, const glm::vec3& a, const glm::vec3& b, float& energy) {
+Zombie::Impact Zombie::impact(Physics& physics, const glm::vec3& a, const glm::vec3& b, float& energy, float mass) {
     Impact out;
     if (!hasBodies_ || energy <= 0.0f) return out;
+    // shortcut: a round whose path through the body is split over two calls kicks twice; segments are metres long.
+    const float momentum = std::sqrt(2.0f * mass * energy); // carried in, N s
 
     // The segment in each part's voxel space (one unit per voxel, origin at the grid corner), in order of entry.
     struct Crossing {
@@ -1070,7 +1080,7 @@ Zombie::Impact Zombie::impact(Physics& physics, const glm::vec3& a, const glm::v
     out.broken = std::move(tally.broken);
     if (!out.hit) return out;
     if (dead_) { // already a ragdoll
-        kick(physics, b - a, tally.energy);
+        kick(physics, b - a, momentum, tally);
         return out;
     }
 
@@ -1106,7 +1116,7 @@ Zombie::Impact Zombie::impact(Physics& physics, const glm::vec3& a, const glm::v
             detach(physics, f, push);
             if (isLegPart(f)) ragdoll(physics, push * 0.2f);
         }
-    kick(physics, b - a, tally.energy); // last, so a body this round knocked down still gets it
+    kick(physics, b - a, momentum, tally); // last, so a body this round knocked down still gets it
     return out;
 }
 
@@ -1119,31 +1129,44 @@ void Zombie::clearKick() {
     lean_ = {};
     flinch_ = {};
     shove_ = glm::vec2(0.0f);
+    stagger_ = 0.0f;
 }
 
-void Zombie::kick(Physics& physics, const glm::vec3& path, const std::array<float, PartCount>& energy) {
+void Zombie::kick(Physics& physics, const glm::vec3& path, float momentum, const HitTally& tally) {
+    float total = 0.0f;
+    for (float e : tally.energy) total += e;
+    if (total <= 0.0f) return;
     const glm::vec3 dir = glm::normalize(path);
-    const glm::vec3 local = glm::transpose(glm::mat3(rootTransform())) * dir; // into character space (rigid transform)
-    float posed = 0.0f; // J dumped into parts that follow the animation
+    const glm::mat3 toLocal = glm::transpose(glm::mat3(rootTransform())); // world to character space (rigid transform)
+    const glm::vec3 local = toLocal * dir;
+    auto jointOf = [&](int p) { // where a part's joint is now, in the world
+        return glm::vec3(physics.transform(bodies_[p]) * glm::vec4((kParts[p].pivot - kParts[p].center) * kPx, 1.0f));
+    };
+    const glm::vec3 hip = jointOf(Torso);
+    float posed = 0.0f; // momentum taken by parts that follow the animation
     for (int p = 0; p < PartCount; ++p) {
-        if (energy[p] <= 0.0f) continue;
+        if (tally.energy[p] <= 0.0f) continue;
+        const float share = momentum * tally.energy[p] / total;
         if (ragdoll_ || !attached_[p]) { // simulated: push the body itself
-            physics.addVelocity(bodies_[p], dir * std::min(kMaxKickSpeed, energy[p] * kKickSpeedPerJ));
+            physics.addVelocity(bodies_[p], dir * std::min(kMaxKickSpeed, share * kKickSpeedPerNs));
             continue;
         }
-        posed += energy[p];
-        // Spin about a joint as a push along the round at the part's centre would turn it.
-        const float rate = std::min(kMaxFlinchRate, energy[p] * kFlinchPerJ);
-        auto spin = [&](const glm::vec3& lever) {
-            const glm::vec3 axis = glm::cross(lever, local);
+        posed += share;
+        const glm::vec3 at = tally.hitCount[p] > 0 ? tally.hitPosSum[p] / float(tally.hitCount[p]) : partCenter(Part(p), physics);
+        // Spin about a joint as a push along the round where it passed would turn it: off-centre hits twist.
+        const float rate = std::min(kMaxFlinchRate, share * kFlinchPerNs);
+        auto spin = [&](const glm::vec3& joint) {
+            const glm::vec3 axis = glm::cross(toLocal * (at - joint), local);
             const float l = glm::length(axis);
             return l > 1e-4f ? axis * (rate / l) : glm::vec3(0.0f);
         };
         if (!isLegPart(p)) // anything above the hips rocks the upper body; limbs pass on half
-            addSpin(lean_.rate, spin((kParts[p].center - kParts[Torso].pivot) * kPx) * (p == Torso || p == Head ? 1.0f : 0.5f));
-        if (p != Torso) addSpin(flinch_[p].rate, spin((kParts[p].center - kParts[p].pivot) * kPx));
+            addSpin(lean_.rate, spin(hip) * glm::vec3(1.0f, kTwistBoost, 1.0f) * (p == Torso || p == Head ? 1.0f : 0.5f));
+        if (p != Torso) addSpin(flinch_[p].rate, spin(jointOf(p)));
     }
-    shove_ += glm::vec2(dir.x, dir.z) * std::min(kMaxShove, posed * kShovePerJ);
+    shove_ += glm::vec2(dir.x, dir.z) * posed * kShovePerNs;
+    if (const float v = glm::length(shove_); v > kMaxShove) shove_ *= kMaxShove / v; // back-to-back hits don't stack past it
+    stagger_ = std::max(stagger_, std::min(kMaxStagger, posed * kStaggerPerNs));
 }
 void Zombie::draw(const Shader& shader, const Physics& physics) const {
     if (!hasBodies_) return;

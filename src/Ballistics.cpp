@@ -35,7 +35,7 @@ void stepProjectiles(std::vector<Projectile>& rounds, float dt, Zombie* zombie, 
 
         if (zombie) {
             const float energyIn = r.energy;
-            const Zombie::Impact hit = zombie->impact(physics, r.pos, end, r.energy);
+            const Zombie::Impact hit = zombie->impact(physics, r.pos, end, r.energy, kCalibers[r.caliber].mass());
             if (hit.hit) {
                 log = {r.caliber, energyIn, r.energy, hit.voxelsDestroyed, hit.fragments, hit.debris};
                 if (fx) {

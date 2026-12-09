@@ -57,11 +57,12 @@ public:
     };
     // Pushes a round along the world-space segment a->b through every part it crosses, spending energy in each
     // voxel, destroying the ones it breaks and damaging the zones it passes through. energy is updated; 0 means
-    // the round stopped inside. Limbs may come off and the zombie may die.
-    Impact impact(Physics& physics, const glm::vec3& a, const glm::vec3& b, float& energy);
+    // the round stopped inside. Limbs may come off and the zombie may die. mass (kg) sets how hard the hit knocks it back.
+    Impact impact(Physics& physics, const glm::vec3& a, const glm::vec3& b, float& energy, float mass);
 
     void draw(const Shader& shader, const Physics& physics) const;
     glm::vec3 partCenter(Part part, const Physics& physics) const;
+    JPH::BodyID body(Part part) const { return bodies_[part]; }
     glm::vec3 eyePosition(const Physics& physics) const; // the glowing eye, just in front of the face
     const Health& health(Zone zone) const { return health_[zone]; }
     bool attached(Part part) const { return attached_[part]; }
@@ -90,6 +91,7 @@ private:
         std::array<float, PartCount> energy{};     // J dumped into each part
         std::array<float, PartCount> hitRowSum{};  // where along each part the round passed (voxel rows), for cuts
         std::array<int, PartCount> hitCount{};
+        std::array<glm::vec3, PartCount> hitPosSum{}; // world positions of those voxels, for where the hit lands
         std::array<float, ZoneCount> bleed{};      // internal bleeding added, HP/s
         std::array<bool, ZoneCount> skinBroken{};  // an open wound, bleeds externally
         std::array<int, ZoneCount> holeVoxels{};   // voxels blown out of each zone: bigger holes bleed more
@@ -121,8 +123,9 @@ private:
     void takeDamage(Physics& physics, Zone zone, float hp, bool bleeding);
     bool lost(int zone) const { return zone >= ZoneArmL && !attached_[zone - 1]; } // limb shot off
     void die(Physics& physics);
-    // Hit reaction for the energy a round left in each part, path being its direction of travel.
-    void kick(Physics& physics, const glm::vec3& path, const std::array<float, PartCount>& energy);
+    // Hit reaction to a round carrying momentum (N s) along path, shared between parts by the energy left in each
+    // and turning each about its joint from where the round passed.
+    void kick(Physics& physics, const glm::vec3& path, float momentum, const HitTally& tally);
     void clearKick();
     void ragdoll(Physics& physics, const glm::vec3& push); // everything still attached goes limp and falls
 
@@ -163,5 +166,6 @@ private:
     Spring lean_;                          // the upper body about the hips
     std::array<Spring, PartCount> flinch_; // each part about its own joint
     glm::vec2 shove_{0.0f};                // m/s along the floor, fading
+    float stagger_ = 0.0f;                 // seconds left before it walks or crawls on again
     std::mt19937 rng_{1234}; // fixed seed keeps screenshots reproducible
 };
