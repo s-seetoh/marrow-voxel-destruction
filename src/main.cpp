@@ -311,6 +311,27 @@ int run(int argc, char** argv) {
                 std::printf("7.62 through the thorax, then bleeding: %s after %.0f s\n",
                             zombie->dead() ? (zombie->bledOut() ? "bled out" : "died") : "still alive", t);
             }
+
+            // Kickback: a 9mm and a 7.62 into the chest of a zombie standing still. The head should rock back
+            // (away from the shooter, -Z) and the body slide back, then the pose settle.
+            for (int cal : {0, 2}) {
+                zombie->reset(physics, 0.0f);
+                const glm::vec3 head0 = zombie->partCenter(Zombie::Head, physics), torso0 = zombie->partCenter(Zombie::Torso, physics);
+                std::vector<Projectile> rounds{fireRound(cal, torso0 + glm::vec3(0, 0.1f, 3), {0, 0, -1})};
+                ShotLog log;
+                float t = 0.0f, rock = 0.0f;
+                for (int i = 0; i < 90; ++i, t += kStep) {
+                    stepProjectiles(rounds, kStep, zombie.get(), physics, log, nullptr);
+                    std::erase_if(rounds, [](const Projectile& r) { return !r.alive; });
+                    zombie->drive(physics, t, kStep, torso0 + glm::vec3(0, 0, 7), false);
+                    physics.step(kStep);
+                    const glm::vec3 torso = zombie->partCenter(Zombie::Torso, physics);
+                    rock = std::max(rock, (head0.z - zombie->partCenter(Zombie::Head, physics).z) - (torso0.z - torso.z));
+                }
+                const float slide = torso0.z - zombie->partCenter(Zombie::Torso, physics).z;
+                std::printf("%s into the chest: head rocks back %.2f m beyond the body, body slides back %.2f m\n",
+                            kCalibers[cal].name, rock, slide);
+            }
             return 0;
         }
         float simTime = 0.0f, accumulator = 0.0f;

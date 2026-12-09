@@ -111,7 +111,7 @@ Each body part is a voxel grid filled with four materials, plus a skeleton shape
 | Bone | 150 J | 15% | 400 J | ×1.5 |
 | Organ | 25 J | 4% | 40 J | ×3.0 |
 
-A round loses `max(min loss, energy × drag)` in every voxel it passes, so fast, heavy rounds dump more energy per voxel. That energy also blows out a wound cavity whose size grows with the energy deposited. After each hit every part is flood-filled into connected pieces: the piece still joined at the neck, shoulder, elbow or hip stays, larger loose pieces fly off as their own physics bodies, and small bits spray as particles.
+A round loses `max(min loss, energy × drag)` in every voxel it passes, so fast, heavy rounds dump more energy per voxel. The round tears a channel through soft tissue around its path, and the energy it deposits blows out a wound cavity that grows with it. A hit also knocks the zombie back: it is shoved along the floor and its upper body and the hit limb rock back on springs, or a fallen body is simply pushed. After each hit every part is flood-filled into connected pieces: the piece still joined at the neck, shoulder, elbow or hip stays, larger loose pieces fly off as their own physics bodies, and small bits spray as particles.
 
 ### Ballistics
 
@@ -212,11 +212,12 @@ This fires scripted shots into a fresh zombie, prints the results and exits. It 
 | Section | What it checks | Current result |
 |---|---|---|
 | Caliber rows | Every caliber into the head, torso, an arm and a leg | The 9mm stops inside every time and leaves the head at 8/80; the rifles exit; the .50 kills through the head or torso and cuts an arm or leg through, leaving a stump and one debris chunk |
-| Spill-over | A second 7.62 into a blacked-out leg | 8 HP spreads to every other zone |
-| Severed limb | A 7.62 into a leg that has already come off | Total health unchanged (321 before and after) |
+| Spill-over | A second 7.62 into a blacked-out leg | 2 HP spreads to every other zone |
+| Severed limb | A 7.62 into a leg that has already come off | Total health unchanged (338 before and after) |
 | Legless crawl | Both legs shot off, then 6 s of movement | Crawls 0.96 m in 4 s, and still 0.38 m with both arms blacked out |
 | Debris | .50 rounds grazing a corner and going through limbs | One chunk breaks off each time |
-| Bleed-out | One 7.62 through the thorax, then bleeding only | Dies after about 4 s |
+| Bleed-out | One 7.62 through the thorax, then bleeding only | Dies after about 7 s |
+| Kickback | A 9mm and a 7.62 into the chest of a zombie standing still | The head rocks back 0.07 m and 0.15 m and the body slides back 0.08 m and 0.16 m |
 
 Every push is also built on GitHub Actions; the badge at the top shows the latest result.
 

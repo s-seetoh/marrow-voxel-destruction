@@ -121,6 +121,9 @@ private:
     void takeDamage(Physics& physics, Zone zone, float hp, bool bleeding);
     bool lost(int zone) const { return zone >= ZoneArmL && !attached_[zone - 1]; } // limb shot off
     void die(Physics& physics);
+    // Hit reaction for the energy a round left in each part, path being its direction of travel.
+    void kick(Physics& physics, const glm::vec3& path, const std::array<float, PartCount>& energy);
+    void clearKick();
     void ragdoll(Physics& physics, const glm::vec3& push); // everything still attached goes limp and falls
 
     GLuint tex_ = 0;
@@ -152,5 +155,13 @@ private:
     float fallTimer_ = 0.0f;   // seconds since it fell
     float blend_ = 1.0f;       // 0..1 from the ragdoll pose into the crawl pose
     std::array<glm::mat4, PartCount> blendFrom_{};
+    // Hit reactions on the animated pose: damped springs on rotation vectors (axis * angle, rad and rad/s).
+    struct Spring {
+        glm::vec3 angle{0.0f}, rate{0.0f};
+        void step(float dt);
+    };
+    Spring lean_;                          // the upper body about the hips
+    std::array<Spring, PartCount> flinch_; // each part about its own joint
+    glm::vec2 shove_{0.0f};                // m/s along the floor, fading
     std::mt19937 rng_{1234}; // fixed seed keeps screenshots reproducible
 };
